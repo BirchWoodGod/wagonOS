@@ -98,6 +98,13 @@ picom_sync() {
 	fi
 	return 0
 }
+fetch_menu() {
+	local cur choice
+	cur="on"; [[ "$(get wagon.fetchonstart 1)" == 0 ]] && cur="off"
+	choice="$(printf '%s\n' "On" "Off" | menu -p "wagonfetch when a terminal opens (now: $cur)")" || return 0
+	case "$choice" in On) set_conf wagon.fetchonstart 1 ;; Off) set_conf wagon.fetchonstart 0 ;; esac
+	return 0
+}
 opacity_menu() {
 	local cur choice
 	cur="$(get wagon.termopacity 100)"
@@ -256,7 +263,7 @@ appearance_menu() {
 	local choice
 	choice="$(printf '%s\n' \
 		"Dark or light mode" "Accent color" "Font" "Bar text size" "Terminal text size" "Terminal transparency" "Window borders" "Bar position" \
-		"Mouse cursor" "Login screen (Ly)" "Live wallpaper" "Prompt theme" \
+		"Mouse cursor" "Login screen (Ly)" "Live wallpaper" "Prompt theme" "wagonfetch on new terminals" \
 		"GTK apps: theme, icons, fonts (press Apply in the window)" | menu -p "Appearance")" || return 0
 	case "$choice" in
 		"Dark or light mode") mode_menu ;;
@@ -271,6 +278,7 @@ appearance_menu() {
 		"Login screen (Ly)")  ly_menu ;;
 		"Live wallpaper")     wallpaper_menu ;;
 		"Prompt theme")       theme_menu ;;
+		"wagonfetch on new terminals") fetch_menu ;;
 		"GTK apps:"*)         launch nwg-look ;;
 	esac
 }

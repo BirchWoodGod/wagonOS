@@ -1,0 +1,16 @@
+#!/bin/bash
+# wagon-installed - how long this system has been installed (for fastfetch / wagonfetch).
+# Uses the first entry in pacman's log; falls back to the root filesystem's creation date.
+first="$(head -n1 /var/log/pacman.log 2>/dev/null | sed -n 's/^\[\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\).*/\1/p')"
+[[ -n "$first" ]] || first="$(stat -c %w / 2>/dev/null | cut -d' ' -f1)"
+since=$(date -d "$first" +%s 2>/dev/null) || { echo "unknown"; exit 0; }
+days=$(( ( $(date +%s) - since ) / 86400 ))
+y=$(( days / 365 )) m=$(( days % 365 / 30 )) d=$(( days % 365 % 30 ))
+plural() { if (( $1 == 1 )); then echo "$1 $2"; else echo "$1 ${2}s"; fi; }
+parts=()
+(( y > 0 )) && parts+=("$(plural "$y" year)")
+(( m > 0 )) && parts+=("$(plural "$m" month)")
+(( y == 0 && d > 0 )) && parts+=("$(plural "$d" day)")
+(( ${#parts[@]} )) || parts=("today")
+age="${parts[0]}"; (( ${#parts[@]} > 1 )) && age+=", ${parts[1]}"
+echo "$age (since $(date -d "$first" '+%b %-d, %Y'))"

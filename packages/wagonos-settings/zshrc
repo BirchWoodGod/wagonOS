@@ -121,3 +121,13 @@ bindkey '^L' _wagon_clear_screen
 [[ -r $_wagon_plug/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
   source $_wagon_plug/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 unset _wagon_plug _wagon_theme _wagon_theme_file _wagon_cfg
+
+# wagonfetch in every new terminal (turn off: Super+S -> Appearance -> wagonfetch on new terminals).
+# Not in nested shells, not inside Claude Code, only on a real terminal.
+if [[ -t 1 && -z "${WAGONFETCH_RAN:-}" && -z "${CLAUDECODE:-}" && "$TERM" != dumb ]] && (( $+commands[wagonfetch] )); then
+  export WAGONFETCH_RAN=1
+  _wagon_fetch_on="$(cat /etc/xdg/wagonos/appearance.conf "${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf" 2>/dev/null \
+    | sed -n 's/^wagon\.fetchonstart:[[:space:]]*\([01]\)[[:space:]]*$/\1/p' | tail -n1)"
+  [[ "${_wagon_fetch_on:-1}" == 1 ]] && wagonfetch
+  unset _wagon_fetch_on
+fi
