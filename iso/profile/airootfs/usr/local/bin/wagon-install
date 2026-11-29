@@ -19,9 +19,67 @@ BASE_PKGS=(base linux618 linux-firmware amd-ucode intel-ucode mkinitcpio grub ef
            btrfs-progs dosfstools sudo manjaro-system manjaro-release manjaro-keyring archlinux-keyring
            pacman-mirrors mhwd mhwd-db networkmanager wagonos-settings)
 
-D() { dialog --backtitle "$TITLE" "$@" 3>&1 1>&2 2>&3; }   # dialog, answer on stdout
+STEP=""
+D() { dialog --backtitle "$TITLE${STEP:+   ·   $STEP}" "$@" 3>&1 1>&2 2>&3; }   # dialog, answer on stdout
+
+# ------------------------------------------------------------------ look
+# WagonOS colours (black, green accent, no shadows) instead of dialog's blue default
+export DIALOGRC=/tmp/wagon-install.dialogrc
+cat > "$DIALOGRC" <<'RC'
+use_shadow = OFF
+use_colors = ON
+screen_color = (WHITE,BLACK,OFF)
+shadow_color = (BLACK,BLACK,OFF)
+dialog_color = (WHITE,BLACK,OFF)
+title_color = (GREEN,BLACK,ON)
+border_color = (GREEN,BLACK,ON)
+border2_color = (GREEN,BLACK,ON)
+button_active_color = (BLACK,GREEN,OFF)
+button_inactive_color = (WHITE,BLACK,OFF)
+button_key_active_color = (BLACK,GREEN,OFF)
+button_key_inactive_color = (GREEN,BLACK,ON)
+button_label_active_color = (BLACK,GREEN,OFF)
+button_label_inactive_color = (WHITE,BLACK,ON)
+inputbox_color = (WHITE,BLACK,OFF)
+inputbox_border_color = (GREEN,BLACK,OFF)
+inputbox_border2_color = (GREEN,BLACK,OFF)
+searchbox_color = (WHITE,BLACK,OFF)
+searchbox_title_color = (GREEN,BLACK,ON)
+searchbox_border_color = (GREEN,BLACK,OFF)
+position_indicator_color = (GREEN,BLACK,ON)
+menubox_color = (WHITE,BLACK,OFF)
+menubox_border_color = (GREEN,BLACK,OFF)
+menubox_border2_color = (GREEN,BLACK,OFF)
+item_color = (WHITE,BLACK,OFF)
+item_selected_color = (BLACK,GREEN,OFF)
+tag_color = (GREEN,BLACK,ON)
+tag_selected_color = (BLACK,GREEN,OFF)
+tag_key_color = (GREEN,BLACK,ON)
+tag_key_selected_color = (BLACK,GREEN,OFF)
+check_color = (WHITE,BLACK,OFF)
+check_selected_color = (BLACK,GREEN,OFF)
+uarrow_color = (GREEN,BLACK,ON)
+darrow_color = (GREEN,BLACK,ON)
+itemhelp_color = (WHITE,BLACK,OFF)
+form_active_text_color = (BLACK,GREEN,OFF)
+form_text_color = (WHITE,BLACK,ON)
+form_item_readonly_color = (WHITE,BLACK,ON)
+gauge_color = (GREEN,BLACK,ON)
+RC
+# a larger, crisper console font on high-resolution screens (Terminus)
+if [[ -t 0 && "$(tty)" == /dev/tty* ]] && command -v setfont >/dev/null; then
+	fbw="$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 0)"
+	if (( fbw >= 2400 )); then setfont ter-v32b 2>/dev/null
+	elif (( fbw >= 1500 )); then setfont ter-v24b 2>/dev/null
+	else setfont ter-v20b 2>/dev/null; fi
+	true
+fi
 die() {
-	clear; echo "Installation stopped: $*"; echo "Details: $LOG"
+	# write to the screen even when stdout is the progress bar's pipe
+	if [[ -w /dev/tty ]]; then exec > /dev/tty 2>&1; fi
+	clear
+	echo "Installation stopped: $*"
+	if [[ -s "$LOG" ]]; then echo; echo "Last lines of the install log ($LOG):"; tail -n 15 "$LOG"; fi
 	if [[ -r "$ANSWERS" && -w /dev/ttyS0 ]]; then { echo "WAGONOS-INSTALL-FAILED $*"; tail -n 40 "$LOG"; } > /dev/ttyS0; fi
 	exit 1
 }
@@ -65,6 +123,7 @@ until online; do
 done
 
 # ------------------------------------------------------------------ keyboard
+STEP="Step 1 of 8: Keyboard"
 keymap="$(ask KEYMAP D --title "Keyboard" --default-item us --menu "Keyboard layout:" 18 50 10 \
 	us "English (US)" uk "English (UK)" de "German" fr "French" es "Spanish" it "Italian" \
 	pt-latin1 "Portuguese" br-abnt2 "Brazilian" se-lat6 "Swedish" no-latin1 "Norwegian" \
@@ -73,33 +132,42 @@ keymap="${keymap:-us}"
 loadkeys "$keymap" 2>/dev/null || true
 
 # ------------------------------------------------------------------ disk
+STEP="Step 2 of 8: Disk"
 boot_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || echo /dev/null)" 2>/dev/null || true)"
-mapfile -t disks < <(lsblk -dpno NAME,SIZE,TYPE,MODEL | awk '$3=="disk" {name=$1; size=$2; $1=$2=$3=""; sub(/^ +/,""); print name "|" size "|" $0}')
+# Real disks only: no floppies, RAM/zram disks, CD drives, read-only or tiny (< 8 GB) devices,
+# and not the USB stick we booted from.
 items=()
-for d in "${disks[@]}"; do
-	IFS='|' read -r name size model <<< "$d"
-	[[ -n "$boot_disk" && "$name" == "/dev/$boot_disk" ]] && continue      # not the USB stick we booted from
-	items+=("$name" "$size ${model:-disk}")
-done
-(( ${#items[@]} )) || die "no disk found to install on"
-disk="$(ask DISK D --title "Disk" --menu "Install WagonOS on which disk?\n\nEverything on it will be ERASED." 16 70 6 "${items[@]}")" || exit 0
-[[ -b "$disk" ]] || die "$disk is not a disk"
-if (( ! AUTO )); then
+while read -r name size ro model; do
+	[[ "$name" =~ ^/dev/(fd|zram|loop|sr|ram) ]] && continue
+	[[ -n "$boot_disk" && "$name" == "/dev/$boot_disk" ]] && continue
+	(( ro == 0 && size >= 8000000000 )) || continue
+	items+=("$name" "$(numfmt --to=si --suffix=B "$size")  ${model:-disk}")
+done < <(lsblk -dbpno NAME,SIZE,RO,MODEL,TYPE | awk '$NF == "disk" { $NF = ""; print }')
+(( ${#items[@]} )) || die "no disk found to install on (needs at least 8 GB)"
+while :; do
+	disk="$(ask DISK D --title "Disk" --menu "Install WagonOS on which disk?\n\nEverything on it will be ERASED." 16 72 6 "${items[@]}")" || exit 0
+	[[ -b "$disk" ]] || die "$disk is not a disk"
+	(( AUTO )) && break
 	confirm="$(D --title "Erase $disk?" --inputbox "ALL data on $disk will be erased.\n\nType the disk's name ($(basename "$disk")) to confirm:" 11 64)" || exit 0
-	[[ "$confirm" == "$(basename "$disk")" ]] || die "the disk name didn't match; nothing was changed"
-fi
+	[[ "$confirm" == "$(basename "$disk")" ]] && break
+	D --title "Not confirmed" --msgbox "You typed '$confirm', not '$(basename "$disk")'. Nothing was changed.\nPick the disk again." 8 64
+done
 
 # ------------------------------------------------------------------ time zone
+STEP="Step 3 of 8: Time zone"
 if (( AUTO )); then
 	tz="${A[TIMEZONE]:-UTC}"
 else
-	mapfile -t regions < <(timedatectl list-timezones | cut -d/ -f1 | sort -u | grep -v '^UTC$')
+	# the standard regions (the database also has old one-word zones like UCT or Cuba, which
+	# have no cities under them)
+	regions=(Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific)
 	menu_items=(); for r in "${regions[@]}" UTC; do menu_items+=("$r" "-"); done
 	region="$(D --title "Time zone" --menu "Region:" 20 50 12 "${menu_items[@]}")" || exit 0
 	if [[ "$region" == UTC ]]; then
 		tz=UTC
 	else
-		mapfile -t cities < <(timedatectl list-timezones | grep "^$region/")
+		mapfile -t cities < <(timedatectl list-timezones | grep "^$region/" || true)
+		(( ${#cities[@]} )) || die "no time zones found for $region"
 		menu_items=(); for c in "${cities[@]}"; do menu_items+=("$c" "-"); done
 		tz="$(D --title "Time zone" --menu "City:" 22 60 15 "${menu_items[@]}")" || exit 0
 	fi
@@ -108,18 +176,21 @@ fi
 
 # ------------------------------------------------------------------ names + password
 valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; }
+STEP="Step 4 of 8: Computer name"
 while :; do
 	hostname="$(ask HOSTNAME D --title "Computer name" --inputbox "Name for this computer (letters, numbers, -):" 9 60 "wagonos")" || exit 0
 	[[ "$hostname" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] && break
 	(( AUTO )) && die "bad hostname in answers"
 	D --msgbox "That name can only use letters, numbers and '-'." 7 56
 done
+STEP="Step 5 of 8: Your account"
 while :; do
 	username="$(ask USERNAME D --title "Your account" --inputbox "Username (lowercase, no spaces):" 9 60)" || exit 0
 	valid_name "$username" && [[ "$username" != root ]] && break
 	(( AUTO )) && die "bad username in answers"
 	D --msgbox "Use lowercase letters, numbers, '-' and '_', starting with a letter." 7 70
 done
+STEP="Step 6 of 8: Password"
 while :; do
 	if (( AUTO )); then password="${A[PASSWORD]:-}"; [[ -n "$password" ]] || die "no password in answers"; break; fi
 	password="$(D --title "Password" --insecure --passwordbox "Password for $username (also used for sudo):" 9 60)" || exit 0
@@ -129,6 +200,7 @@ while :; do
 done
 
 # ------------------------------------------------------------------ bundles
+STEP="Step 7 of 8: Extras"
 if (( AUTO )); then
 	read -r -a bundles <<< "${A[BUNDLES]:-}"
 else
@@ -144,9 +216,12 @@ else
 		wagonos-chat    "Chat: Discord" off)" || exit 0
 	mapfile -t bundles <<< "$sel"
 fi
+# no extras ticked gives one empty line: keep only real names
+clean=(); for b in "${bundles[@]}"; do [[ -n "$b" ]] && clean+=("$b"); done; bundles=("${clean[@]}")
 for b in "${bundles[@]}"; do [[ -z "$b" || "$b" =~ ^wagonos-(gaming|creator|dev|chat|handheld)$ ]] || die "unknown bundle $b"; done
 
 uefi=0; [[ -d /sys/firmware/efi ]] && uefi=1
+STEP="Step 8 of 8: Summary"
 if (( ! AUTO )); then
 	D --title "Ready to install" --yes-label "Install" --no-label "Cancel" --yesno \
 "Disk:       $disk  (will be ERASED)\nBoot mode:  $( ((uefi)) && echo UEFI || echo BIOS)\nKeyboard:   $keymap\nTime zone:  $tz\nComputer:   $hostname\nUser:       $username\nBundles:    ${bundles[*]:-none}\n\nInstall now?" 16 64 || { clear; echo "Cancelled. Nothing was changed."; exit 0; }
@@ -236,10 +311,12 @@ SETUP
 	: > /tmp/wagon-install.done
 }
 rm -f /tmp/wagon-install.done
+STEP="Installing"
 if (( AUTO )); then install_all; else install_all | D --title "Installing" --gauge "Starting..." 8 70 0; fi
 [[ -e /tmp/wagon-install.done ]] || die "the installation did not finish"
 
 if (( AUTO )); then serial "WAGONOS-INSTALL-OK"; poweroff; fi
+STEP="Done"
 D --title "Done" --yes-label "Restart" --no-label "Shell" --yesno \
 	"WagonOS is installed.\n\nRemove the USB stick, then restart.\nLog in as $username on the login screen." 10 60 && reboot
 clear

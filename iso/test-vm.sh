@@ -65,6 +65,38 @@ install)
 	grep -a "WAGONOS-" "$VM/serial-$mode.log" | tail -n 20
 	if grep -aq "WAGONOS-INSTALL-OK" "$VM/serial-$mode.log"; then echo "INSTALL OK ($mode)"; else echo "INSTALL FAILED ($mode)"; exit 1; fi
 	;;
+guided)   # the interactive installer, a screenshot of every screen (installs onto disk-guided)
+	[[ -n "$iso" ]] || { echo "no ISO in $HERE/out"; exit 1; }
+	disk="$VM/disk-guided.qcow2"; rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G
+	qemu_base=("${qemu_base[@]/file=$VM\/disk-$mode.qcow2,/file=$disk,}")
+	# fresh firmware settings too, so an old boot entry can't come before the ISO
+	[[ "$mode" == uefi ]] && cp /usr/share/edk2/x64/OVMF_VARS.4m.fd "$VM/vars-guided.fd"
+	qemu_base=("${qemu_base[@]/file=$VM\/vars-$mode.fd/file=$VM/vars-guided.fd}")
+	"${qemu_base[@]}" -cdrom "$iso" -boot d -fw_cfg name=opt/wagonos/installer,file="$HERE/profile/airootfs/usr/local/bin/wagon-install" &
+	pid=$!
+	sleep 50; shot guided-01-welcome
+	keys ret; sleep 6;  shot guided-02-keyboard
+	keys ret; sleep 2;  shot guided-03-disk
+	keys ret; sleep 2;  shot guided-04-confirm-erase
+	type_text vda; keys ret; sleep 2; shot guided-05-timezone
+	keys u ret; sleep 2; shot guided-06-computer-name
+	keys ret; sleep 2;  shot guided-07-username
+	type_text wagon; keys ret; sleep 2; shot guided-08-password
+	type_text wagontest; keys ret; sleep 1; type_text wagontest; keys ret; sleep 2; shot guided-09-bundles
+	keys spc; sleep 1; keys ret; sleep 2; shot guided-10-summary
+	keys ret; sleep 40; shot guided-11-installing
+	# finished when the disk is big (packages written) and has stopped growing for a minute
+	last=0 same=0
+	for _ in $(seq 1 80); do
+		sleep 15
+		size=$(stat -c %s "$disk")
+		if (( size == last && size > 2000000000 )); then same=$((same + 1)); else same=0; fi
+		last=$size
+		(( same >= 4 )) && break
+	done
+	shot guided-12-done
+	monitor quit; wait "$pid" 2>/dev/null || true
+	;;
 boot)
 	"${qemu_base[@]}" -boot c &
 	pid=$!
