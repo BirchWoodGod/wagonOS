@@ -1,0 +1,44 @@
+#!/bin/sh
+# wagon-autostart - WagonOS desktop helpers for dwm. Called from ~/.xinitrc.
+# Starts each helper only if it isn't already running, so it is safe to run twice.
+uid=$(id -u)
+
+running() { pgrep -u "$uid" -f "$1" >/dev/null 2>&1; }
+
+# Live wallpaper: the one picked in WagonOS Settings (default xcolormix, or "none")
+wp=xcolormix
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/wallpaper"
+[ -r "$conf" ] && wp=$(cat "$conf")
+case "$wp" in
+	doomfire|xmatrix|xcolormix|xgameoflife|xblackhole|xstarfield|xplasma|xrain|xfireflies)
+		if command -v "$wp" >/dev/null 2>&1 && ! pgrep -u "$uid" -x "$wp" >/dev/null 2>&1; then
+			"$wp" >/dev/null 2>&1 &
+		fi ;;
+esac
+
+# Status bar (wagon-bar keeps slstatus running and restarts it after updates)
+if command -v wagon-bar >/dev/null 2>&1 && ! running '^/bin/sh /usr/bin/wagon-bar'; then
+	wagon-bar >/dev/null 2>&1 &
+fi
+
+# Compositor, only when terminal transparency is on (Super+S -> Appearance)
+op=100
+conf_a="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf"
+[ -r "$conf_a" ] && op=$(sed -n 's/^wagon\.termopacity:[[:space:]]*\([0-9]*\)[[:space:]]*$/\1/p' "$conf_a" | tail -n1)
+if [ -n "$op" ] && [ "$op" -lt 100 ] 2>/dev/null && command -v picom >/dev/null 2>&1 && ! running '^picom'; then
+	picom --config /etc/xdg/wagonos/picom.conf >/dev/null 2>&1 &
+fi
+
+# Notifications (Discord, Steam, screenshots, volume, ...)
+if command -v dunst >/dev/null 2>&1 && ! running '^dunst'; then
+	dunst >/dev/null 2>&1 &
+fi
+
+# Password prompts for apps that need admin rights (virt-manager, Thunar mounts, ...)
+agent=/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
+if [ -x "$agent" ] && ! running "$agent"; then
+	"$agent" >/dev/null 2>&1 &
+fi
+
+
+exit 0

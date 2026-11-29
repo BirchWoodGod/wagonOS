@@ -1,0 +1,17 @@
+#!/bin/bash
+# wagon-dmenu - dmenu in the WagonOS style (accent colour + font from Appearance settings).
+# Usage: wagon-dmenu [dmenu options...]   e.g. wagon-dmenu -i -l 15 -p "Prompt"
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf"
+accent="#6c71c4" family="monospace" size=12
+if [[ -r "$conf" ]]; then
+	while IFS=: read -r key value; do
+		value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+		case "$key" in
+			wagon.accent)  [[ "$value" =~ ^#[0-9A-Fa-f]{6}$ ]] && accent="$value" ;;
+			wagon.font)    [[ "$value" =~ ^[A-Za-z0-9\ _-]{1,48}$ ]] && family="$value" ;;
+			wagon.barsize) [[ "$value" =~ ^[0-9]+$ ]] && (( value >= 6 && value <= 32 )) && size="$value" ;;
+		esac
+	done < "$conf"
+fi
+(( size > 8 )) && size=$(( size - 2 ))
+exec dmenu -fn "$family:size=$size" -nb "#222222" -nf "#bbbbbb" -sb "$accent" -sf "#eeeeee" "$@"

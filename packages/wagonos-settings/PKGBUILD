@@ -1,0 +1,69 @@
+# WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
+pkgname=wagonos-settings
+pkgver=1.0.0
+pkgrel=9
+pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
+arch=('any')
+license=('MIT')
+depends=(
+  # shell
+  'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
+  'wagonos-desktop'
+  'git' 'github-cli' 'openssh' 'zip' 'unzip' 'pacman-contrib' 'fastfetch'
+  'zsh-completions' 'oh-my-posh' 'fzf' 'zoxide' 'eza' 'bat' 'ttf-jetbrains-mono-nerd'
+  # desktop helpers (dwm, ly, st, dmenu, slstatus, slock live in /usr/local/bin)
+  'j4-dmenu-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xsetroot' 'feh' 'polkit' 'picom' 'dunst' 'libnotify' 'polkit-gnome' 'flameshot'
+  'xdg-desktop-portal-gtk' 'elementary-xfce-icon-theme' 'noto-fonts'
+  # everyday apps
+  'firefox' 'discord'
+  'thunar' 'thunar-volman' 'thunar-archive-plugin' 'xarchiver' 'gvfs' 'tumbler'
+  'networkmanager' 'network-manager-applet' 'nm-connection-editor'
+  'pipewire' 'pipewire-pulse' 'wireplumber' 'pavucontrol' 'playerctl'
+  'bluez' 'bluez-utils' 'libpulse' 'python'
+  'nwg-look' 'arandr'
+  'mpv' 'celluloid' 'cmus' 'mousepad'
+  # VMs and the agent sandbox
+  'virt-manager' 'qemu-desktop' 'bubblewrap'
+  # building your projects (Chupathingy, Halo ports, ...)
+  'base-devel' 'clang' 'lld' 'vulkan-headers' 'cmake' 'meson' 'ninja'
+  # gaming, recording, creating
+  'steam' 'gamemode' 'lib32-gamemode' 'mangohud' 'prismlauncher'
+  'wine' 'winetricks'
+  'obs-studio' 'gimp' 'shotcut'
+)
+source=('zshrc' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
+        'wagonfetch' 'wagonos-logo.txt' 'fastfetch.jsonc' 'journald-wagonos.conf'
+        'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
+        'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
+        'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
+        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
+  install -Dm755 "${srcdir}/wagon-autostart"   "${pkgdir}/usr/bin/wagon-autostart"
+  install -Dm755 "${srcdir}/claude-box"        "${pkgdir}/usr/bin/claude-box"
+  install -Dm755 "${srcdir}/wagon-settings"    "${pkgdir}/usr/bin/wagon-settings"
+  install -Dm755 "${srcdir}/wagon-keys"        "${pkgdir}/usr/bin/wagon-keys"
+  install -Dm755 "${srcdir}/wagonfetch"        "${pkgdir}/usr/bin/wagonfetch"
+  install -Dm755 "${srcdir}/wagon-audio"       "${pkgdir}/usr/bin/wagon-audio"
+  install -Dm755 "${srcdir}/wagon-bluetooth"   "${pkgdir}/usr/bin/wagon-bluetooth"
+  install -Dm644 "${srcdir}/wagonos.omp.json"  "${pkgdir}/usr/share/wagonos/wagonos.omp.json"
+  install -Dm644 "${srcdir}/dunst-wagonos.conf" "${pkgdir}/etc/dunst/dunstrc.d/wagonos.conf"
+  install -Dm755 "${srcdir}/wagon-dmenu"       "${pkgdir}/usr/bin/wagon-dmenu"
+  install -Dm755 "${srcdir}/wagon-status"      "${pkgdir}/usr/bin/wagon-status"
+  install -Dm755 "${srcdir}/wagon-barclick"    "${pkgdir}/usr/bin/wagon-barclick"
+  install -Dm644 "${srcdir}/picom-wagonos.conf" "${pkgdir}/etc/xdg/wagonos/picom.conf"
+  install -Dm755 "${srcdir}/wagon-launcher"    "${pkgdir}/usr/bin/wagon-launcher"
+  install -Dm644 "${srcdir}/launcher-hidden"   "${pkgdir}/usr/share/wagonos/launcher-hidden"
+  install -Dm644 "${srcdir}/profile-wagonos.sh" "${pkgdir}/etc/profile.d/wagonos.sh"
+  install -Dm644 "${srcdir}/wagonos-cmus.desktop" "${pkgdir}/usr/share/applications/wagonos-cmus.desktop"
+  install -Dm755 "${srcdir}/wagon-update"      "${pkgdir}/usr/bin/wagon-update"
+  install -Dm755 "${srcdir}/ly-set"            "${pkgdir}/usr/lib/wagonos/ly-set"
+  install -Dm644 "${srcdir}/org.wagonos.ly-set.policy" "${pkgdir}/usr/share/polkit-1/actions/org.wagonos.ly-set.policy"
+  install -Dm644 "${srcdir}/wagonos-logo.txt"  "${pkgdir}/usr/share/wagonos/logo.txt"
+  install -Dm644 "${srcdir}/fastfetch.jsonc"   "${pkgdir}/etc/xdg/fastfetch/config.jsonc"
+  install -Dm644 "${srcdir}/journald-wagonos.conf" "${pkgdir}/etc/systemd/journald.conf.d/wagonos.conf"
+  install -Dm644 "${srcdir}/gtk-settings.ini"  "${pkgdir}/etc/gtk-3.0/settings.ini"
+  install -Dm644 "${srcdir}/gtk-settings.ini"  "${pkgdir}/etc/gtk-4.0/settings.ini"
+}

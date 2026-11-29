@@ -1,0 +1,8 @@
+#!/bin/sh
+# wagon-bar - keeps the dwm status bar (slstatus) running. If slstatus stops (for example
+# after a WagonOS update restarts it) it is started again with the new version.
+# Exits when the X session ends.
+while xprop -root >/dev/null 2>&1; do
+	slstatus
+	sleep 1
+done

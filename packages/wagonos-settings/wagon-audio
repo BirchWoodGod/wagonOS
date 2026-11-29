@@ -1,0 +1,57 @@
+#!/bin/bash
+# wagon-audio - quick volume / output menu for dwm (Super+V). dmenu, no windows.
+set -uo pipefail
+
+menu() {
+	if [[ -n "${WAGON_MENU:-}" ]]; then
+		$WAGON_MENU "$@"
+	else
+		wagon-dmenu -i -l 15 "$@"
+	fi
+}
+
+sink='@DEFAULT_AUDIO_SINK@' src='@DEFAULT_AUDIO_SOURCE@'
+vol_line="$(wpctl get-volume "$sink" 2>/dev/null)"           # "Volume: 0.40" or "Volume: 0.40 [MUTED]"
+vol="$(awk '{printf "%d", $2 * 100 + 0.5}' <<< "$vol_line")"
+muted=0; [[ "$vol_line" == *MUTED* ]] && muted=1
+mic_muted=0; [[ "$(wpctl get-volume "$src" 2>/dev/null)" == *MUTED* ]] && mic_muted=1
+
+# Output devices: "name<TAB>description", default one first marked with ▶
+default_sink="$(pactl get-default-sink 2>/dev/null)"
+mapfile -t sinks < <(pactl -f json list sinks 2>/dev/null | python3 -I -c '
+import json, sys
+for s in json.load(sys.stdin):
+    print(s["name"] + "\t" + s.get("description", s["name"]))')
+
+items=()
+for v in 100 75 50 25 10; do items+=("Volume $v%"); done
+if (( muted )); then items+=("Unmute"); else items+=("Mute"); fi
+declare -A sink_by_label=()
+for line in "${sinks[@]}"; do
+	[[ -n "$line" ]] || continue
+	name="${line%%$'\t'*}" desc="${line#*$'\t'}"
+	if [[ "$name" == "$default_sink" ]]; then label="▶ Output: $desc"; else label="  Output: $desc"; fi
+	sink_by_label["$label"]="$name"
+	items+=("$label")
+done
+if (( mic_muted )); then items+=("Microphone: unmute"); else items+=("Microphone: mute"); fi
+
+state="$vol%"; (( muted )) && state="muted"
+choice="$(printf '%s\n' "${items[@]}" | menu -p "Volume $state")" || exit 0
+
+case "$choice" in
+	"Volume "*%) wpctl set-mute "$sink" 0; wpctl set-volume "$sink" "${choice#Volume }" ;;
+	"Mute"|"Unmute") wpctl set-mute "$sink" toggle ;;
+	"Microphone: "*) wpctl set-mute "$src" toggle ;;
+	*)
+		new="${sink_by_label[$choice]:-}"
+		if [[ -n "$new" ]]; then
+			pactl set-default-sink "$new"
+			# move anything already playing to the new output
+			while read -r id _; do
+				[[ -n "$id" ]] && pactl move-sink-input "$id" "$new" 2>/dev/null
+			done < <(pactl list short sink-inputs 2>/dev/null)
+		fi
+		;;
+esac
+exit 0

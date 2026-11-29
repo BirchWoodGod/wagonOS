@@ -1,0 +1,123 @@
+# /etc/zsh/zshrc - WagonOS system-wide zsh setup (package: wagonos-settings).
+# Runs for every interactive zsh before ~/.zshrc. Personal tweaks go in ~/.zshrc.
+[[ -o interactive ]] || return
+
+# History
+HISTFILE="${HISTFILE:-$HOME/.zsh_history}"
+HISTSIZE=50000
+SAVEHIST=50000
+setopt APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
+setopt AUTO_CD INTERACTIVE_COMMENTS NO_BEEP
+
+# Completion
+autoload -Uz compinit
+[[ -d "${XDG_CACHE_HOME:-$HOME/.cache}" ]] || mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}"
+compinit -d "${XDG_CACHE_HOME:-$HOME/.cache}/zcompdump-${ZSH_VERSION}"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
+zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+
+# Keys (emacs style, plus Home/End/Delete/Ctrl+arrows from terminfo)
+bindkey -e
+typeset -gA key
+key[Home]="${terminfo[khome]}"; key[End]="${terminfo[kend]}"; key[Delete]="${terminfo[kdch1]}"
+[[ -n "${key[Home]}"   ]] && bindkey -- "${key[Home]}"   beginning-of-line
+[[ -n "${key[End]}"    ]] && bindkey -- "${key[End]}"    end-of-line
+[[ -n "${key[Delete]}" ]] && bindkey -- "${key[Delete]}" delete-char
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+if (( ${+terminfo[smkx]} && ${+terminfo[rmkx]} )); then
+  autoload -Uz add-zle-hook-widget
+  _wagon_smkx() { echoti smkx; }
+  _wagon_rmkx() { echoti rmkx; }
+  add-zle-hook-widget -Uz zle-line-init _wagon_smkx
+  add-zle-hook-widget -Uz zle-line-finish _wagon_rmkx
+fi
+
+# Everyday aliases
+alias ls='eza --group-directories-first --icons=auto'
+alias ll='eza -lh --group-directories-first --icons=auto --git'
+alias la='eza -lha --group-directories-first --icons=auto --git'
+alias tree='eza --tree --icons=auto'
+alias grep='grep --color=auto'
+
+# Tools: fzf (Ctrl+R history, Ctrl+T files, Alt+C dirs) and zoxide (`z somewhere`)
+(( $+commands[fzf] ))    && source <(fzf --zsh)
+(( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
+
+# Plugins (syntax highlighting must load last)
+_wagon_plug=/usr/share/zsh/plugins
+[[ -r $_wagon_plug/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && \
+  source $_wagon_plug/zsh-autosuggestions/zsh-autosuggestions.zsh
+if [[ -r $_wagon_plug/zsh-history-substring-search/zsh-history-substring-search.zsh ]]; then
+  source $_wagon_plug/zsh-history-substring-search/zsh-history-substring-search.zsh
+  [[ -n "${terminfo[kcuu1]}" ]] && bindkey -- "${terminfo[kcuu1]}" history-substring-search-up
+  [[ -n "${terminfo[kcud1]}" ]] && bindkey -- "${terminfo[kcud1]}" history-substring-search-down
+fi
+
+# oh-my-posh prompt.  wagon-theme              list themes
+#                     wagon-theme --preview    show every theme rendered
+#                     wagon-theme <name>       switch (default: amro)
+_wagon_omp_themes=/usr/share/oh-my-posh/themes
+_wagon_theme_path() {   # theme name -> config file
+  if [[ "$1" == wagonos ]]; then print -r -- /usr/share/wagonos/wagonos.omp.json
+  else print -r -- "$_wagon_omp_themes/$1.omp.json"; fi
+}
+wagon-theme() {
+  local f="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/omp-theme" t
+  if [[ "$1" == --preview ]]; then
+    for t in wagonos $_wagon_omp_themes/*.omp.json(:t:r:r); do
+      print -P -- "\n%F{magenta}── $t%f"
+      oh-my-posh print primary --config "$(_wagon_theme_path "$t")" --pwd "$PWD" 2>/dev/null
+      print
+    done
+    return 0
+  fi
+  if [[ -z "$1" ]]; then
+    print -l -- wagonos $_wagon_omp_themes/*.omp.json(:t:r:r)
+    [[ -r "$f" ]] && print -- "\ncurrent: $(<"$f")" || print -- "\ncurrent: amro (default)"
+    print -- "see them all rendered: wagon-theme --preview"
+    return 0
+  fi
+  if [[ ! -r "$(_wagon_theme_path "$1")" ]]; then
+    print -u2 -- "wagon-theme: no theme named '$1' (run wagon-theme to list them)"; return 1
+  fi
+  mkdir -p "${f:h}" && print -r -- "$1" > "$f" && exec zsh
+}
+if (( $+commands[oh-my-posh] )); then
+  _wagon_theme=amro
+  _wagon_theme_file="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/omp-theme"
+  [[ -r "$_wagon_theme_file" ]] && _wagon_theme="$(<"$_wagon_theme_file")"
+  _wagon_cfg="$(_wagon_theme_path "$_wagon_theme")"
+  [[ -r "$_wagon_cfg" ]] || _wagon_cfg="$_wagon_omp_themes/amro.omp.json"
+  eval "$(oh-my-posh init zsh --config "$_wagon_cfg")"
+else
+  PROMPT='%F{cyan}%~%f %# '
+fi
+
+# wagonfetch: its Game of Life keeps animating while you type; stop it when you run a
+# command, press Enter, clear the screen (Ctrl+L) or resize the terminal.
+export WAGONFETCH_HOOKS=1
+_wagonfetch_stop() {
+  local f="${XDG_RUNTIME_DIR:-/tmp}/wagonfetch-$$.pid"
+  [[ -r "$f" ]] || return 0
+  kill "$(<"$f")" 2>/dev/null
+  rm -f "$f" "$f.armed"
+}
+_wagonfetch_precmd() {   # the first prompt after wagonfetch arms it, the next one stops it
+  local f="${XDG_RUNTIME_DIR:-/tmp}/wagonfetch-$$.pid"
+  [[ -r "$f" ]] || return 0
+  if [[ -e "$f.armed" ]]; then _wagonfetch_stop; else : > "$f.armed"; fi
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec _wagonfetch_stop
+add-zsh-hook precmd _wagonfetch_precmd
+add-zsh-hook zshexit _wagonfetch_stop
+TRAPWINCH() { _wagonfetch_stop }
+_wagon_clear_screen() { _wagonfetch_stop; zle clear-screen }
+zle -N _wagon_clear_screen
+bindkey '^L' _wagon_clear_screen
+
+[[ -r $_wagon_plug/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
+  source $_wagon_plug/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+unset _wagon_plug _wagon_theme _wagon_theme_file _wagon_cfg

@@ -1,0 +1,191 @@
+#!/bin/bash
+# wagonfetch - fastfetch with a live Game of Life logo in your WagonOS accent colour.
+#
+# In zsh (WagonOS shell) the animation keeps running while you type at the prompt and
+# stops as soon as you run a command, clear the screen or resize the terminal (or after
+# 5 minutes). Elsewhere it animates until you press a key. Plain fastfetch when the
+# output isn't a terminal.
+#
+#   wagonfetch [fastfetch options]
+#   wagonfetch --static     print one frame as a fastfetch logo file (used for packaging)
+set -uo pipefail
+
+W=29 H=20                       # pixels; each text line shows 2 pixel rows (half blocks)
+BOXW=$((W + 2)) BOXH=$((H / 2 + 2))
+MAX_SECONDS=300
+declare -a A N                  # cell ages: 0 = dead, 1 = newborn, 2.. = older
+
+# ------------------------------------------------------------------ colours
+accent="#6c71c4"
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf"
+if [[ -r "$conf" ]]; then
+	a="$(sed -n 's/^wagon\.accent:[[:space:]]*\(#[0-9A-Fa-f]\{6\}\)[[:space:]]*$/\1/p' "$conf" | tail -n1)"
+	[[ -n "$a" ]] && accent="$a"
+fi
+rgb() { printf '%d;%d;%d' "0x${1:1:2}" "0x${1:3:2}" "0x${1:5:2}"; }
+ACC="$(rgb "$accent")"
+# newborn = accent, then soft greys as cells age; the box is a quiet grey
+CELL=("" "$ACC" "200;200;200" "150;150;150" "110;110;110")
+BOX="90;90;90"
+
+# ------------------------------------------------------------------ game of life
+life_seed() {
+	local i
+	for (( i = 0; i < W * H; i++ )); do
+		if (( RANDOM % 100 < 30 )); then A[i]=1; else A[i]=0; fi
+	done
+}
+life_step() {   # wraps around the edges so patterns keep moving
+	local x y i n xl xr yu yd alive=0
+	for (( y = 0; y < H; y++ )); do
+		yu=$(( (y + H - 1) % H * W )) yd=$(( (y + 1) % H * W )) i=$(( y * W ))
+		for (( x = 0; x < W; x++ )); do
+			xl=$(( (x + W - 1) % W )) xr=$(( (x + 1) % W ))
+			n=$(( (A[yu+xl]>0) + (A[yu+x]>0) + (A[yu+xr]>0) + (A[i+xl]>0) + (A[i+xr]>0) \
+			    + (A[yd+xl]>0) + (A[yd+x]>0) + (A[yd+xr]>0) ))
+			if (( A[i + x] > 0 )); then
+				if (( n == 2 || n == 3 )); then N[i + x]=$(( A[i + x] < 4 ? A[i + x] + 1 : 4 )); alive=$((alive + 1)); else N[i + x]=0; fi
+			elif (( n == 3 )); then N[i + x]=1; alive=$((alive + 1))
+			else N[i + x]=0
+			fi
+		done
+	done
+	A=("${N[@]}")
+	ALIVE=$alive
+}
+
+# ------------------------------------------------------------------ drawing
+# render [row] -> the box as text. With a row, each line is placed at that absolute screen
+# row (for drawing from the background); without, plain lines.
+render() {
+	local row="${1:-}" out="" y x t b line cur want esc=$'\e' rs=$'\e[0m' title=" WagonOS "
+	local top="╭─${esc}[38;2;${ACC}m${title}${esc}[38;2;${BOX}m" bottom="╰"
+	for (( x = ${#title} + 1; x < W; x++ )); do top+="─"; done
+	for (( x = 0; x < W; x++ )); do bottom+="─"; done
+	[[ -n "$row" ]] && out+="${esc}[${row};1H"
+	out+="${esc}[38;2;${BOX}m${top}╮${rs}"
+	for (( y = 0; y < H; y += 2 )); do
+		out+=$'\n'
+		[[ -n "$row" ]] && out+="${esc}[$(( row + 1 + y / 2 ));1H"
+		line="${esc}[38;2;${BOX}m│${rs}" cur=""
+		for (( x = 0; x < W; x++ )); do
+			t=${A[y * W + x]} b=${A[(y + 1) * W + x]}
+			if (( t == 0 && b == 0 )); then
+				if [[ -n "$cur" ]]; then line+="$rs"; cur=""; fi
+				line+=" "
+				continue
+			fi
+			if   (( b == 0 || t == b )); then want="38;2;${CELL[t]}"
+			elif (( t == 0 ));           then want="38;2;${CELL[b]}"
+			else                              want="38;2;${CELL[t]};48;2;${CELL[b]}"
+			fi
+			if [[ "$want" != "$cur" ]]; then line+="${rs}${esc}[${want}m"; cur="$want"; fi
+			if   (( t && t == b )); then line+="█"
+			elif (( t ));           then line+="▀"
+			else                         line+="▄"
+			fi
+		done
+		line+="${rs}${esc}[38;2;${BOX}m│${rs}"
+		out+="$line"
+	done
+	out+=$'\n'
+	[[ -n "$row" ]] && out+="${esc}[$(( row + BOXH - 1 ));1H"
+	out+="${esc}[38;2;${BOX}m${bottom}╯${rs}"
+	printf '%s' "$out"
+}
+
+# One plain frame with fastfetch colour codes ($1 = box, $2 = cells), for the package's logo.
+render_static() {
+	local y x t b line title=" WagonOS " top="\$1╭─" bottom="\$1╰"
+	top+="$title"
+	for (( x = ${#title} + 1; x < W; x++ )); do top+="─"; done
+	for (( x = 0; x < W; x++ )); do bottom+="─"; done
+	printf '%s╮\n' "$top"
+	for (( y = 0; y < H; y += 2 )); do
+		line="\$1│\$2"
+		for (( x = 0; x < W; x++ )); do
+			t=${A[y * W + x]} b=${A[(y + 1) * W + x]}
+			if   (( t && b )); then line+="█"
+			elif (( t ));      then line+="▀"
+			elif (( b ));      then line+="▄"
+			else line+=" "
+			fi
+		done
+		printf '%s%s│\n' "$line" "\$1"
+	done
+	printf '%s╯\n' "$bottom"
+}
+
+# ------------------------------------------------------------------ main
+if [[ "${1:-}" == "--static" ]]; then
+	life_seed
+	for (( g = 0; g < 40; g++ )); do life_step; (( ALIVE < 25 )) && life_seed; done
+	render_static
+	exit 0
+fi
+
+if [[ ! -t 1 || ! -t 0 || "${TERM:-dumb}" == dumb ]] || (( $(tput cols 2>/dev/null || echo 80) < 70 )); then
+	exec fastfetch "$@"
+fi
+
+life_seed
+for (( g = 0; g < 8; g++ )); do life_step; done          # settle the random start a little
+logo="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/wagonfetch.XXXXXX")" || exec fastfetch "$@"
+render > "$logo"
+out="$(fastfetch --pipe false --logo-type file-raw --logo "$logo" --logo-width "$BOXW" \
+	--logo-height "$BOXH" --color-keys "38;2;$ACC" --color-title "38;2;$ACC" "$@")"
+rc=$?
+rm -f "$logo"
+printf '%s\n' "$out"
+(( rc == 0 )) || exit "$rc"
+
+lines=$(printf '%s\n' "$out" | wc -l)
+rows=$(tput lines 2>/dev/null || echo 24)
+(( lines + 4 <= rows )) || exit 0                      # taller than the window: no animation
+
+if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
+	# ---- background mode: keep animating while you type (zsh hooks stop it) ----
+	printf '\n\n\n\e[3A'                                  # make room for the prompt now, so it won't scroll
+	pos=""
+	printf '\e[6n' > /dev/tty                             # terminal answers ESC[row;colR
+	IFS= read -rs -d R -t 1 pos < /dev/tty || true
+	cur_row="${pos#*[}"; cur_row="${cur_row%%;*}"
+	[[ "$cur_row" =~ ^[0-9]+$ ]] || exit 0
+	logo_row=$(( cur_row - lines + 1 ))                   # fastfetch puts the logo 1 line down
+	(( logo_row >= 1 )) || exit 0
+	shell_pid=$PPID
+	pidfile="$XDG_RUNTIME_DIR/wagonfetch-$shell_pid.pid"
+	(
+		exec < /dev/null
+		trap 'exit 0' TERM INT HUP
+		start=$SECONDS
+		while kill -0 "$shell_pid" 2>/dev/null && (( SECONDS - start < MAX_SECONDS )); do
+			life_step
+			(( ALIVE < 25 )) && life_seed
+			frame="$(render "$logo_row")"
+			printf '\e7%s\e8' "$frame" 2>/dev/null || exit 0
+			sleep 0.12
+		done
+		rm -f "$pidfile"
+	) &
+	printf '%s\n' "$!" > "$pidfile"
+	rm -f "$pidfile.armed"
+	disown 2>/dev/null || true
+	exit 0
+fi
+
+# ---- foreground mode (no zsh hooks): animate until a key is pressed ----
+UP=$(( lines - 1 )) DOWN=$(( lines - BOXH ))
+printf '\e[?25l'
+trap 'printf "\e[?25h"' EXIT
+trap 'exit 0' INT TERM
+while :; do
+	life_step
+	(( ALIVE < 25 )) && life_seed
+	printf '\e[%dA\r' "$UP"
+	render
+	if (( DOWN > 0 )); then printf '\e[%dB' "$DOWN"; fi
+	printf '\r'
+	if read -rsn1 -t 0.12 _; then break; fi
+done
+exit 0

@@ -1,0 +1,71 @@
+#!/bin/bash
+# wagon-bluetooth - quick Bluetooth menu for dwm (Super+Shift+B). dmenu + bluetoothctl, no windows.
+set -uo pipefail
+
+menu() {
+	if [[ -n "${WAGON_MENU:-}" ]]; then
+		$WAGON_MENU "$@"
+	else
+		wagon-dmenu -i -l 15 "$@"
+	fi
+}
+tell() { command -v notify-send >/dev/null 2>&1 && notify-send -t 3000 "Bluetooth" "$1" 2>/dev/null; }
+bt()   { bluetoothctl "$@" 2>/dev/null; }
+# make the bar show the new state right away
+trap 'rm -f "${XDG_RUNTIME_DIR:-/tmp}/wagon-status-bt"; pkill -USR1 -x slstatus 2>/dev/null' EXIT
+
+if ! bt show | grep -q "Powered: yes"; then
+	choice="$(printf '%s\n' "Turn Bluetooth on" | menu -p "Bluetooth is off")" || exit 0
+	[[ "$choice" == "Turn Bluetooth on" ]] && bt power on >/dev/null
+	exit 0
+fi
+
+declare -A mac_by_label=()
+items=()
+while read -r _ mac name; do
+	[[ -n "$mac" ]] || continue
+	if bt info "$mac" | grep -q "Connected: yes"; then label="● $name  (connected)"; else label="○ $name"; fi
+	mac_by_label["$label"]="$mac"
+	items+=("$label")
+done < <(bt devices Paired)
+items+=("Pair a new device…" "Turn Bluetooth off")
+
+choice="$(printf '%s\n' "${items[@]}" | menu -p "Bluetooth")" || exit 0
+case "$choice" in
+	"Turn Bluetooth off") bt power off >/dev/null ;;
+	"Pair a new device…")
+		tell "Scanning for 10 seconds. Put your device in pairing mode."
+		bluetoothctl --timeout 10 scan on >/dev/null 2>&1
+		declare -A new_by_label=()
+		new_items=()
+		paired="$(bt devices Paired)"
+		while read -r _ mac name; do
+			[[ -n "$mac" ]] || continue
+			grep -q "$mac" <<< "$paired" && continue
+			[[ "$name" == "${mac//:/-}" ]] && continue          # unnamed devices
+			new_by_label["$name"]="$mac"
+			new_items+=("$name")
+		done < <(bt devices)
+		if (( ${#new_items[@]} == 0 )); then tell "No new devices found."; exit 0; fi
+		pick="$(printf '%s\n' "${new_items[@]}" | menu -p "Pair with")" || exit 0
+		mac="${new_by_label[$pick]:-}"
+		[[ -n "$mac" ]] || exit 0
+		if bt pair "$mac" | grep -q "Pairing successful" || bt info "$mac" | grep -q "Paired: yes"; then
+			bt trust "$mac" >/dev/null
+			if bt connect "$mac" | grep -q "Connection successful"; then tell "$pick connected"; else tell "$pick paired"; fi
+		else
+			tell "Couldn't pair with $pick. Try again with it in pairing mode."
+		fi
+		;;
+	*)
+		mac="${mac_by_label[$choice]:-}"
+		[[ -n "$mac" ]] || exit 0
+		name="${choice#? }"; name="${name%  (connected)}"
+		if [[ "$choice" == "● "* ]]; then
+			bt disconnect "$mac" >/dev/null && tell "$name disconnected"
+		else
+			if bt connect "$mac" | grep -q "Connection successful"; then tell "$name connected"; else tell "Couldn't connect to $name"; fi
+		fi
+		;;
+esac
+exit 0

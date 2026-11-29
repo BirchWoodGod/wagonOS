@@ -1,0 +1,46 @@
+#!/bin/bash
+# wagon-barclick BLOCK BUTTON - what a click on the dwm bar does (called by dwm).
+# Blocks: 1 = music, 2 = Bluetooth, 3 = volume.  Buttons: 1 left, 2 middle, 3 right, 4/5 scroll.
+block="${1:-0}" button="${2:-0}"
+launch()  { setsid -f "$@" >/dev/null 2>&1; }
+open_cmus() { pgrep -u "$(id -u)" -x cmus >/dev/null || launch st -e cmus; }   # one cmus at a time
+refresh() { pkill -USR1 -x slstatus 2>/dev/null; }   # redraw the bar right away
+sink='@DEFAULT_AUDIO_SINK@'
+
+case "$block" in
+	1)  # music
+		case "$button" in
+			1) if playerctl status >/dev/null 2>&1; then playerctl play-pause; else open_cmus; fi ;;
+			3)
+				choice="$(printf '%s\n' "Play / pause" "Next" "Previous" "Open cmus" | wagon-dmenu -i -l 4 -p "Music")" || exit 0
+				case "$choice" in
+					"Play / pause")    playerctl play-pause ;;
+					"Next")            playerctl next ;;
+					"Previous")        playerctl previous ;;
+					"Open cmus")       open_cmus ;;
+				esac
+				;;
+		esac
+		;;
+	2)  # bluetooth
+		case "$button" in
+			1) launch wagon-bluetooth ;;
+			3)
+				if bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then bluetoothctl power off >/dev/null 2>&1
+				else bluetoothctl power on >/dev/null 2>&1
+				fi
+				rm -f "${XDG_RUNTIME_DIR:-/tmp}/wagon-status-bt"
+				;;
+		esac
+		;;
+	3)  # volume
+		case "$button" in
+			1) launch wagon-audio ;;
+			3) wpctl set-mute "$sink" toggle ;;
+			4) wpctl set-mute "$sink" 0; wpctl set-volume -l 1.0 "$sink" 5%+ ;;
+			5) wpctl set-volume "$sink" 5%- ;;
+		esac
+		;;
+esac
+refresh
+exit 0

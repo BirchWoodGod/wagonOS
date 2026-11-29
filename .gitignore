@@ -1,0 +1,20 @@
+# build output, tests, downloaded tools
+build/
+repo/
+tools/
+packages/*/src/
+packages/*/pkg/
+*.pkg.tar.*
+# binaries copied in by build-repo.sh
+packages/wagonos-desktop/dwm
+packages/wagonos-desktop/st
+packages/wagonos-desktop/slstatus
+# compiled suckless programs and objects
+suckless/*/*.o
+suckless/dwm/dwm
+suckless/st/st
+suckless/slstatus/slstatus
+suckless/slstatus/components/*.o
+# backups made while patching
+*.orig-wagon
+*.pre-*

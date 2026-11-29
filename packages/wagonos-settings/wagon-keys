@@ -1,0 +1,64 @@
+#!/bin/bash
+# wagon-keys - WagonOS keyboard shortcut helper (Super+/). Shows every dwm shortcut in dmenu.
+# Super = the Windows key.
+set -uo pipefail
+
+keys='APPS
+Super+P                  Open an app (launcher)
+Super+Shift+Enter        Terminal
+Super+E                  Files (Thunar)
+Super+S                  WagonOS Settings
+Super+V                  Volume and speakers/headset
+Super+Shift+B            Bluetooth devices
+Super+/                  This shortcut list
+Print Screen             Screenshot (select an area)
+Super+Shift+X            Lock the screen
+WINDOWS
+Super+J / Super+K        Focus next / previous window
+Super+Enter              Swap focused window with the main one
+Super+Shift+C            Close window
+Super+H / Super+L        Main area smaller / bigger
+Super+I / Super+D        More / fewer windows in the main area
+Super+Shift+Space        Float / unfloat window
+Super+Shift+F            Fullscreen
+LAYOUTS
+Super+T                  Tiled
+Super+F                  Floating
+Super+M                  Monocle (one window at a time)
+Super+Space              Switch to the previous layout
+Super+B                  Show / hide the top bar
+WORKSPACES (TAGS)
+Super+1..9               Go to workspace 1-9
+Super+Shift+1..9         Move window to workspace 1-9
+Super+Ctrl+1..9          Also show workspace 1-9
+Super+0                  Show all workspaces
+Super+Tab                Back to the last workspace
+MONITORS
+Super+, / Super+.        Focus previous / next monitor
+Super+Shift+, / .        Move window to previous / next monitor
+MEDIA
+Volume keys              Volume up / down / mute
+Play/Pause, Next, Prev   Control music, YouTube, Discord
+Brightness keys          Screen brightness (laptops)
+TOP BAR (click the items on the right)
+Music: left click        Play / pause (opens cmus if nothing plays)
+Music: right click       Next, previous, open cmus
+Bluetooth: left click    Bluetooth menu (connect, pair)
+Bluetooth: right click   Bluetooth on / off
+Volume: left click       Volume menu (levels, speakers/headset, mic)
+Volume: right click      Mute / unmute
+Volume: scroll           Volume up / down
+MOUSE
+Super+Left drag          Move a window
+Super+Right drag         Resize a window
+Super+Middle click       Float / unfloat a window
+Shift+mouse wheel        Scroll back in the terminal
+SESSION
+Super+Shift+Q            Log out of dwm'
+
+if [[ -n "${WAGON_MENU:-}" ]]; then
+	printf '%s\n' "$keys" | $WAGON_MENU -p "Shortcuts"
+else
+	printf '%s\n' "$keys" | wagon-dmenu -i -l 30 -p "Shortcuts (type to search)" >/dev/null
+fi
+exit 0

@@ -1,0 +1,12 @@
+#!/bin/bash
+# wagon-update - update everything (Super+S -> Update system), then offer to remove
+# packages nothing needs anymore. pacman lists them and asks before removing anything.
+sudo pacman -Syu
+mapfile -t orphans < <(pacman -Qdtq 2>/dev/null)
+if (( ${#orphans[@]} )); then
+	echo
+	echo "These packages are no longer needed by anything:"
+	sudo pacman -Rns "${orphans[@]}"
+fi
+echo
+read -r -p "Done. Press Enter to close." _

@@ -1,0 +1,40 @@
+#!/bin/bash
+# wagon-status music|bt|vol - one short line for the dwm bar (called by slstatus every second).
+case "${1:-}" in
+	vol)
+		line="$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || { echo "󰝟 --"; exit 0; }
+		vol="$(awk '{printf "%d", $2 * 100 + 0.5}' <<< "$line")"
+		if [[ "$line" == *MUTED* ]]; then echo "󰝟 muted"; else echo " $vol%"; fi
+		;;
+	bt)   # bluetoothctl is slow-ish, so the answer is cached for 5 seconds
+		cache="${XDG_RUNTIME_DIR:-/tmp}/wagon-status-bt"
+		if [[ -r "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) < 5 )); then
+			cat "$cache"; exit 0
+		fi
+		if ! bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
+			out="󰂲 off"
+		else
+			names="$(bluetoothctl devices Connected 2>/dev/null | cut -d' ' -f3-)"
+			if [[ -n "$names" ]]; then
+				count=$(wc -l <<< "$names") first="$(head -n1 <<< "$names")"
+				out=" ${first:0:22}"
+				(( count > 1 )) && out+=" +$(( count - 1 ))"
+			else
+				out=""
+			fi
+		fi
+		printf '%s\n' "$out" | tee "$cache"
+		;;
+	music)
+		state="$(playerctl status 2>/dev/null)" || { echo "󰎈"; exit 0; }
+		meta="$(playerctl metadata --format '{{artist}} - {{title}}' 2>/dev/null)"
+		meta="${meta# - }"; [[ "$meta" == " - " || "$meta" == "-" ]] && meta=""
+		(( ${#meta} > 32 )) && meta="${meta:0:31}…"
+		case "$state" in
+			Playing) echo "󰎈 $meta" ;;
+			Paused)  echo "󰏤 $meta" ;;
+			*)       echo "󰎈" ;;
+		esac
+		;;
+	*) echo "usage: wagon-status music|bt|vol" >&2; exit 2 ;;
+esac

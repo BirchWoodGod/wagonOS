@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Music (cmus)
+Comment=Play your music in the terminal
+Exec=cmus
+Terminal=true
+Icon=multimedia-audio-player
+Categories=Audio;Player;AudioVideo;

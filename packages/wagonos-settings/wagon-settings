@@ -1,0 +1,354 @@
+#!/bin/bash
+# wagon-settings - WagonOS settings menu for dwm (Super+S). dmenu menus, no windows.
+set -uo pipefail
+
+# WAGON_MENU replaces the menu program (used by the tests).
+menu()    { if [[ -n "${WAGON_MENU:-}" ]]; then $WAGON_MENU "$@"; else wagon-dmenu -i -l 20 "$@"; fi; }
+launch()  { setsid -f "$@" >/dev/null 2>&1; }
+in_term() { launch st -e "$@"; }
+
+conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos"
+appearance="$conf_dir/appearance.conf"
+WALLPAPERS=(xcolormix doomfire xmatrix xrain xstarfield xplasma xfireflies xgameoflife xblackhole)
+ACCENTS=("Purple #6c71c4" "Blue #3d7fd9" "Teal #1f9e94" "Green #4e9a3a" "Orange #d9822b"
+         "Red #d33a3a" "Pink #d3449b" "Gray #7a7a7a")
+
+# ------------------------------------------------------------ appearance.conf helpers
+get() {   # key default
+	local v=""
+	[[ -r "$appearance" ]] && v="$(sed -n "s/^$1:[[:space:]]*//p" "$appearance" | tail -n1)"
+	printf '%s' "${v:-$2}"
+}
+set_conf() {   # key value
+	mkdir -p "$conf_dir"
+	touch "$appearance"
+	local tmp; tmp="$(mktemp "$conf_dir/.appearance.XXXXXX")" || return 1
+	grep -v "^$1:" "$appearance" > "$tmp"
+	printf '%s: %s\n' "$1" "$2" >> "$tmp"
+	mv -f "$tmp" "$appearance"
+}
+# Reload dwm in place (windows stay open). Older dwm builds would quit on this signal,
+# so only send it when the installed dwm knows how to restart.
+reload_dwm() {
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "reload_dwm" >> "$WAGON_TEST"; return 0; }
+	local bin; bin="$(command -v dwm)" || return 0
+	if grep -q "_DWM_TAGS" "$bin" 2>/dev/null; then
+		pkill -HUP -u "$(id -u)" -x dwm
+	else
+		printf '%s\n' "OK" | menu -p "Saved. Log out and back in to see it." >/dev/null
+	fi
+}
+hex_to_ly() { printf '0x00%s' "$(tr 'a-f' 'A-F' <<< "${1#\#}")"; }   # #6c71c4 -> 0x006C71C4
+ly_set()    { if [[ -n "${WAGON_LYSET:-}" ]]; then $WAGON_LYSET "$@"; else pkexec /usr/lib/wagonos/ly-set "$@" >/dev/null 2>&1; fi; }
+
+# ------------------------------------------------------------ dwm appearance
+accent_menu() {
+	local cur choice a
+	cur="$(get wagon.accent "#6c71c4")"
+	choice="$(printf '%s\n' "${ACCENTS[@]}" | menu -p "Accent color (now: $cur)")" || return 0
+	for a in "${ACCENTS[@]}"; do
+		if [[ "$a" == "$choice" ]]; then set_conf wagon.accent "${a##* }"; reload_dwm; return 0; fi
+	done
+}
+font_menu() {
+	local cur choice
+	cur="$(get wagon.font "monospace")"
+	choice="$( { echo "monospace"; fc-list :spacing=100 family 2>/dev/null | cut -d, -f1 | sort -u; } \
+		| grep -E '^[A-Za-z0-9 _-]{1,48}$' | menu -p "Font for bar, menus and terminal (now: $cur)")" || return 0
+	[[ -n "$choice" ]] || return 0
+	set_conf wagon.font "$choice"
+	reload_dwm
+}
+size_menu() {   # key label default sizes...
+	local key=$1 label=$2 def=$3 cur choice; shift 3
+	cur="$(get "$key" "$def")"
+	choice="$(printf '%s\n' "$@" | menu -p "$label (now: $cur)")" || return 0
+	[[ "$choice" =~ ^[0-9]+$ ]] || return 0
+	set_conf "$key" "$choice"
+	[[ "$key" == wagon.barsize ]] && reload_dwm
+	return 0
+}
+border_menu() {
+	local cur choice
+	cur="$(get wagon.borderpx 1)"
+	choice="$(printf '%s\n' "None (0)" "Thin (1)" "Medium (2)" "Thick (4)" | menu -p "Window borders (now: $cur px)")" || return 0
+	case "$choice" in
+		"None (0)") set_conf wagon.borderpx 0 ;; "Thin (1)") set_conf wagon.borderpx 1 ;;
+		"Medium (2)") set_conf wagon.borderpx 2 ;; "Thick (4)") set_conf wagon.borderpx 4 ;;
+		*) return 0 ;;
+	esac
+	reload_dwm
+}
+bar_menu() {
+	local cur choice
+	cur="top"; [[ "$(get wagon.topbar 1)" == 0 ]] && cur="bottom"
+	choice="$(printf '%s\n' "Top" "Bottom" | menu -p "Bar position (now: $cur)")" || return 0
+	case "$choice" in
+		Top) set_conf wagon.topbar 1 ;; Bottom) set_conf wagon.topbar 0 ;; *) return 0 ;;
+	esac
+	reload_dwm
+}
+# picom (compositor) is only needed for transparent terminals
+picom_sync() {
+	local op; op="$(get wagon.termopacity 100)"
+	if [[ "$op" =~ ^[0-9]+$ ]] && (( op < 100 )); then
+		pgrep -u "$(id -u)" -x picom >/dev/null || launch picom --config /etc/xdg/wagonos/picom.conf
+	else
+		pkill -u "$(id -u)" -x picom 2>/dev/null
+	fi
+	return 0
+}
+opacity_menu() {
+	local cur choice
+	cur="$(get wagon.termopacity 100)"
+	choice="$(printf '%s\n' "Off (solid)" "90%" "80%" "70%" "60%" | menu -p "Terminal transparency (now: $cur%, new terminals)")" || return 0
+	case "$choice" in
+		"Off (solid)") set_conf wagon.termopacity 100 ;;
+		[0-9]*%)       set_conf wagon.termopacity "${choice%\%}" ;;
+		*) return 0 ;;
+	esac
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "picom_sync" >> "$WAGON_TEST"; return 0; }
+	picom_sync
+}
+# Dark/light: GTK 3/4 settings files, the system colour scheme (Firefox, Discord, newer GTK
+# apps) and, through QT_QPA_PLATFORMTHEME=gtk3, Qt apps. Open apps change on restart.
+set_gtk_key() {   # file key value
+	local f=$1 k=$2 v=$3
+	mkdir -p "${f%/*}"
+	if [[ -f "$f" ]] && grep -q "^$k=" "$f"; then sed -i "s|^$k=.*|$k=$v|" "$f"
+	elif [[ -f "$f" ]]; then printf '%s=%s\n' "$k" "$v" >> "$f"
+	else printf '[Settings]\n%s=%s\n' "$k" "$v" > "$f"
+	fi
+}
+mode_menu() {
+	local cur choice theme pref scheme gtk
+	cur="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)"
+	[[ "$cur" == *dark* ]] && cur=dark || cur=light
+	choice="$(printf '%s\n' "Dark" "Light" | menu -p "Dark or light mode (now: $cur)")" || return 0
+	case "$choice" in
+		Dark)  theme=Adwaita-dark pref=1 scheme=prefer-dark ;;
+		Light) theme=Adwaita      pref=0 scheme=default ;;
+		*) return 0 ;;
+	esac
+	for gtk in "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0" "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0"; do
+		set_gtk_key "$gtk/settings.ini" gtk-theme-name "$theme"
+		set_gtk_key "$gtk/settings.ini" gtk-application-prefer-dark-theme "$pref"
+	done
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "gsettings $scheme $theme" >> "$WAGON_TEST"; return 0; }
+	gsettings set org.gnome.desktop.interface color-scheme "$scheme" 2>/dev/null
+	gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null
+	return 0
+}
+cursor_menu() {
+	local cur=Adwaita choice d themes=() ini gtk
+	ini="$HOME/.icons/default/index.theme"
+	[[ -r "$ini" ]] && cur="$(sed -n 's/^Inherits=//p' "$ini" | head -n1)"
+	for d in /usr/share/icons/*/cursors "$HOME"/.local/share/icons/*/cursors "$HOME"/.icons/*/cursors; do
+		[[ -d "$d" ]] || continue
+		d="${d%/cursors}"; d="${d##*/}"
+		[[ "$d" == default ]] || themes+=("$d")
+	done
+	(( ${#themes[@]} )) || return 0
+	choice="$(printf '%s\n' "${themes[@]}" | sort -u | menu -p "Mouse cursor (now: ${cur:-Adwaita})")" || return 0
+	[[ -n "$choice" ]] || return 0
+	# X apps and dwm read ~/.icons/default; GTK apps read gtk-cursor-theme-name.
+	mkdir -p "$HOME/.icons/default"
+	printf '[Icon Theme]\nInherits=%s\n' "$choice" > "$ini"
+	for gtk in "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0" "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0"; do
+		mkdir -p "$gtk"
+		if [[ -f "$gtk/settings.ini" ]] && grep -q '^gtk-cursor-theme-name=' "$gtk/settings.ini"; then
+			sed -i "s/^gtk-cursor-theme-name=.*/gtk-cursor-theme-name=$choice/" "$gtk/settings.ini"
+		elif [[ -f "$gtk/settings.ini" ]]; then
+			printf 'gtk-cursor-theme-name=%s\n' "$choice" >> "$gtk/settings.ini"
+		else
+			printf '[Settings]\ngtk-cursor-theme-name=%s\n' "$choice" > "$gtk/settings.ini"
+		fi
+	done
+	reload_dwm   # dwm and the desktop pick it up now; open apps on their next start
+}
+
+# ------------------------------------------------------------ Ly login screen
+ly_get() { sed -n "s/^$1 = //p" "${WAGON_LYCONF:-/etc/ly/config.ini}" 2>/dev/null | head -n1; }
+ly_menu() {
+	local choice
+	choice="$(printf '%s\n' "Animation (now: $(ly_get animation))" "Animation colors" "Clock" \
+		"Box borders" | menu -p "Login screen (Ly)")" || return 0
+	case "$choice" in
+		"Animation (now:"*) ly_animation ;;
+		"Animation colors") ly_colors ;;
+		Clock)             ly_clock ;;
+		"Box borders")     ly_box ;;
+	esac
+}
+ly_animation() {
+	local choice wp
+	choice="$(printf '%s\n' "Match my desktop wallpaper" colormix doom matrix gameoflife none \
+		| menu -p "Login animation")" || return 0
+	if [[ "$choice" == "Match my desktop wallpaper" ]]; then
+		wp="$(cat "$conf_dir/wallpaper" 2>/dev/null || echo xcolormix)"
+		case "$wp" in
+			xcolormix) choice=colormix ;; doomfire) choice=doom ;; xmatrix) choice=matrix ;;
+			xgameoflife) choice=gameoflife ;; *) choice=none ;;
+		esac
+	fi
+	[[ -n "$choice" ]] && ly_set "animation=$choice"
+}
+ly_colors() {
+	local choice a dark
+	choice="$(printf '%s\n' "Use my accent color" "Ly default colors" | menu -p "Login animation colors")" || return 0
+	case "$choice" in
+		"Use my accent color")
+			a="$(hex_to_ly "$(get wagon.accent "#6c71c4")")"
+			dark="$(printf '0x00%02X%02X%02X' $(( 16#${a:4:2} / 3 )) $(( 16#${a:6:2} / 3 )) $(( 16#${a:8:2} / 3 )))"
+			ly_set "colormix_col1=$a" "colormix_col2=$dark" "gameoflife_fg=$a" "cmatrix_fg=$a" \
+				"doom_top_color=$dark" "doom_middle_color=$a" "doom_bottom_color=0x00FFFFFF" ;;
+		"Ly default colors")
+			ly_set colormix_col1=0x00FF0000 colormix_col2=0x000000FF colormix_col3=0x20000000 \
+				gameoflife_fg=0x0000FF00 cmatrix_fg=0x0000FF00 cmatrix_head_col=0x01FFFFFF \
+				doom_top_color=0x009F2707 doom_middle_color=0x00C78F17 doom_bottom_color=0x00FFFFFF ;;
+	esac
+}
+ly_clock() {
+	local choice
+	choice="$(printf '%s\n' "Big clock" "Small clock with date" "No clock" | menu -p "Login screen clock")" || return 0
+	case "$choice" in
+		"Big clock")             ly_set bigclock=en clock=null ;;
+		"Small clock with date") ly_set bigclock=none "clock=%a %d %b  %H:%M" ;;
+		"No clock")              ly_set bigclock=none clock=null ;;
+	esac
+}
+ly_box() {
+	local choice
+	choice="$(printf '%s\n' "Borders in my accent color" "White borders" "No borders" | menu -p "Login box")" || return 0
+	case "$choice" in
+		"Borders in my accent color") ly_set hide_borders=false "border_fg=$(hex_to_ly "$(get wagon.accent "#6c71c4")")" ;;
+		"White borders")              ly_set hide_borders=false border_fg=0x00FFFFFF ;;
+		"No borders")                 ly_set hide_borders=true ;;
+	esac
+}
+
+# ------------------------------------------------------------ launcher apps
+launcher_menu() {
+	local sys=/usr/share/wagonos/launcher-hidden user="$conf_dir/launcher-hidden" choice name apps
+	if [[ ! -e "$user" ]]; then mkdir -p "$conf_dir"; cp "$sys" "$user" 2>/dev/null || : > "$user"; fi
+	# j4 launches whatever its menu command prints, so the list goes to a file and the
+	# command prints nothing.
+	local tmp; tmp="$(mktemp)" || return 0
+	j4-dmenu-desktop --no-generic --dmenu="cat > $(printf '%q' "$tmp"); true" </dev/null >/dev/null 2>&1
+	apps="$(sort -u "$tmp")"; rm -f "$tmp"
+	while :; do
+		choice="$(while IFS= read -r name; do
+				[[ -n "$name" ]] || continue
+				if grep -qxF -- "$name" "$user"; then printf 'hidden   %s\n' "$name"; else printf 'shown    %s\n' "$name"; fi
+			done <<< "$apps" | menu -p "Launcher apps (pick one to hide/show, Esc when done)")" || return 0
+		name="${choice#* }"; name="${name#"${name%%[! ]*}"}"
+		[[ -n "$name" ]] || return 0
+		if grep -qxF -- "$name" "$user"; then
+			grep -vxF -- "$name" "$user" > "$user.tmp"; mv -f "$user.tmp" "$user"
+		else
+			printf '%s\n' "$name" >> "$user"
+		fi
+	done
+}
+
+# ------------------------------------------------------------ other menus
+appearance_menu() {
+	local choice
+	choice="$(printf '%s\n' \
+		"Dark or light mode" "Accent color" "Font" "Bar text size" "Terminal text size" "Terminal transparency" "Window borders" "Bar position" \
+		"Mouse cursor" "Login screen (Ly)" "Live wallpaper" "Prompt theme" \
+		"GTK apps: theme, icons, fonts (press Apply in the window)" | menu -p "Appearance")" || return 0
+	case "$choice" in
+		"Dark or light mode") mode_menu ;;
+		"Accent color")       accent_menu ;;
+		"Font")               font_menu ;;
+		"Bar text size")      size_menu wagon.barsize "Bar and menu text size" 12 10 11 12 13 14 16 18 ;;
+		"Terminal text size") size_menu wagon.termsize "Terminal text size in pixels (new terminals)" 12 11 12 13 14 16 18 20 22 24 ;;
+		"Terminal transparency") opacity_menu ;;
+		"Window borders")     border_menu ;;
+		"Bar position")       bar_menu ;;
+		"Mouse cursor")       cursor_menu ;;
+		"Login screen (Ly)")  ly_menu ;;
+		"Live wallpaper")     wallpaper_menu ;;
+		"Prompt theme")       theme_menu ;;
+		"GTK apps:"*)         launch nwg-look ;;
+	esac
+}
+
+wallpaper_menu() {
+	local current="xcolormix" choice w list=() running
+	[[ -r "$conf_dir/wallpaper" ]] && current="$(<"$conf_dir/wallpaper")"
+	for w in "${WALLPAPERS[@]}"; do
+		if command -v "$w" >/dev/null 2>&1; then list+=("$w"); fi
+	done
+	list+=(none)
+	choice="$(printf '%s\n' "${list[@]}" | menu -p "Live wallpaper (now: $current)")" || return 0
+	[[ -n "$choice" ]] || return 0
+	mkdir -p "$conf_dir" && printf '%s\n' "$choice" > "$conf_dir/wallpaper"
+	for running in "${WALLPAPERS[@]}"; do
+		pkill -u "$(id -u)" -x "$running" 2>/dev/null || true
+	done
+	if [[ "$choice" == none ]]; then
+		xsetroot -solid "#222222" 2>/dev/null || true
+	else
+		launch "$choice"
+	fi
+}
+
+theme_menu() {
+	local dir="${WAGON_OMP_THEMES:-/usr/share/oh-my-posh/themes}" current="amro" choice
+	[[ -r "$conf_dir/omp-theme" ]] && current="$(<"$conf_dir/omp-theme")"
+	[[ -d "$dir" ]] || return 0
+	choice="$({ echo wagonos; find "$dir" -maxdepth 1 -name '*.omp.json' -printf '%f\n' | sed 's/\.omp\.json$//' | sort; } \
+		| menu -p "Prompt theme (now: $current; preview all: wagon-theme --preview)")" || return 0
+	[[ -n "$choice" ]] || return 0
+	[[ "$choice" == wagonos || -r "$dir/$choice.omp.json" ]] || return 0
+	mkdir -p "$conf_dir" && printf '%s\n' "$choice" > "$conf_dir/omp-theme"
+}
+
+notifications_toggle() {
+	if [[ "$(dunstctl is-paused 2>/dev/null)" == true ]]; then dunstctl set-paused false
+	else dunstctl set-paused true
+	fi
+}
+
+power_menu() {
+	local choice
+	choice="$(printf '%s\n' "Lock" "Log out" "Restart" "Shut down" | menu -p "Power")" || return 0
+	case "$choice" in
+		"Lock")      launch slock ;;
+		"Log out")   pkill -u "$(id -u)" -x dwm ;;
+		"Restart")   systemctl reboot ;;
+		"Shut down") systemctl poweroff ;;
+	esac
+}
+
+# ------------------------------------------------------------ main menu
+dnd_label="Notifications: on (turn off)"
+[[ "$(dunstctl is-paused 2>/dev/null)" == true ]] && dnd_label="Notifications: off (turn on)"
+items=(
+	"Appearance"
+	"Network and Wi-Fi"
+	"Bluetooth"
+	"Sound"
+	"Displays"
+	"Launcher apps"
+	"$dnd_label"
+	"Keyboard shortcuts"
+	"Update system"
+	"Power"
+)
+choice="$(printf '%s\n' "${items[@]}" | menu -p "WagonOS Settings")" || exit 0
+case "$choice" in
+	"Appearance")         appearance_menu ;;
+	"Network and Wi-Fi")  launch nm-connection-editor ;;
+	"Bluetooth")          launch wagon-bluetooth ;;
+	"Sound")              launch wagon-audio ;;
+	"Displays")           launch arandr ;;
+	"Launcher apps")      launcher_menu ;;
+	"Notifications: "*)   notifications_toggle ;;
+	"Keyboard shortcuts") launch wagon-keys ;;
+	"Update system")      in_term wagon-update ;;
+	"Power")              power_menu ;;
+esac
+exit 0

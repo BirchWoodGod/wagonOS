@@ -1,0 +1,44 @@
+#!/bin/bash
+# /usr/lib/wagonos/ly-set - change approved Ly login-screen settings (runs as root via pkexec).
+# Usage: ly-set key=value [key=value ...]
+# Only the keys below are accepted, and every value is checked, so nothing else can be changed.
+set -euo pipefail
+conf=/etc/ly/config.ini
+[[ $EUID -eq 0 ]] || { echo "ly-set: must run as root (use pkexec)" >&2; exit 1; }
+[[ -f "$conf" ]] || { echo "ly-set: $conf not found" >&2; exit 1; }
+(( $# > 0 )) || { echo "usage: ly-set key=value ..." >&2; exit 2; }
+
+color='^0x[0-9A-Fa-f]{8}$'
+valid() {   # key value
+	case "$1" in
+		animation)    [[ "$2" =~ ^(none|doom|matrix|colormix|gameoflife)$ ]] ;;
+		bigclock)     [[ "$2" =~ ^(none|en)$ ]] ;;
+		clock)        [[ "$2" == null || "$2" == "%H:%M" || "$2" == "%a %d %b  %H:%M" ]] ;;
+		hide_borders) [[ "$2" =~ ^(true|false)$ ]] ;;
+		border_fg|fg|colormix_col1|colormix_col2|colormix_col3|gameoflife_fg|cmatrix_fg|cmatrix_head_col|doom_top_color|doom_middle_color|doom_bottom_color)
+		              [[ "$2" =~ $color ]] ;;
+		*) return 1 ;;
+	esac
+}
+# Check everything first, change nothing unless all pairs are valid.
+for pair in "$@"; do
+	key="${pair%%=*}" value="${pair#*=}"
+	if [[ "$pair" != *=* ]] || ! valid "$key" "$value"; then
+		echo "ly-set: not allowed: $pair" >&2
+		exit 1
+	fi
+done
+tmp="$(mktemp /etc/ly/.config.ini.XXXXXX)"
+trap 'rm -f "$tmp"' EXIT
+cp -p "$conf" "$tmp"
+for pair in "$@"; do
+	key="${pair%%=*}" value="${pair#*=}"
+	if grep -q "^$key = " "$tmp"; then
+		awk -v k="$key" -v v="$value" 'index($0, k " = ") == 1 { print k " = " v; next } { print }' "$tmp" > "$tmp.new"
+		cat "$tmp.new" > "$tmp"; rm -f "$tmp.new"
+	else
+		printf '%s = %s\n' "$key" "$value" >> "$tmp"
+	fi
+done
+mv -f "$tmp" "$conf"
+trap - EXIT

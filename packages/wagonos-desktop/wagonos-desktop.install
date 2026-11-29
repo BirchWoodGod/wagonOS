@@ -1,0 +1,13 @@
+# After an update: reload WagonOS dwm in place (windows stay open) and restart the bar.
+_wagon_reload() {
+	for pid in $(pgrep -x dwm); do
+		# Only dwm builds that can reload themselves; anything else would just quit.
+		if grep -q "_DWM_TAGS" "/proc/$pid/exe" 2>/dev/null; then
+			kill -HUP "$pid" 2>/dev/null
+		fi
+	done
+	pkill -x slstatus 2>/dev/null   # wagon-bar starts the new one
+	return 0
+}
+post_install() { _wagon_reload; }
+post_upgrade() { _wagon_reload; }
