@@ -10,6 +10,7 @@ Super+E                  Files (Thunar)
 Super+S                  WagonOS Settings
 Super+V                  Volume and speakers/headset
 Super+Shift+B            Bluetooth devices
+Super+Shift+N            Network and Wi-Fi
 Super+/                  This shortcut list
 Print Screen             Screenshot (select an area)
 Super+Shift+X            Lock the screen
@@ -48,6 +49,7 @@ Bluetooth: right click   Bluetooth on / off
 Volume: left click       Volume menu (levels, speakers/headset, mic)
 Volume: right click      Mute / unmute
 Volume: scroll           Volume up / down
+Network speed: click     Network menu (Wi-Fi, VPN, disconnect)
 MOUSE
 Super+Left drag          Move a window
 Super+Right drag         Resize a window

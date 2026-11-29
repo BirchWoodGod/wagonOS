@@ -1,0 +1,93 @@
+#!/bin/bash
+# wagon-network - quick network menu (Super+S -> Network, Super+Shift+N, click the bar's
+# network item). dmenu + nmcli, no windows. "Advanced settings" opens the full editor.
+set -uo pipefail
+
+menu() { if [[ -n "${WAGON_MENU:-}" ]]; then $WAGON_MENU "$@"; else wagon-dmenu -i -l 20 "$@"; fi; }
+# Password prompt: text drawn in the background colour, so it isn't visible on screen.
+secret() {
+	if [[ -n "${WAGON_MENU:-}" ]]; then $WAGON_MENU -p "$1" < /dev/null
+	else wagon-dmenu -p "$1" -nf "#222222" -sf "#222222" < /dev/null
+	fi
+}
+tell() { command -v notify-send >/dev/null 2>&1 && notify-send -t 3000 "Network" "$1" 2>/dev/null; }
+bars() { local s=$1; if (( s >= 75 )); then echo "▂▄▆█"; elif (( s >= 50 )); then echo "▂▄▆_"; elif (( s >= 25 )); then echo "▂▄__"; else echo "▂___"; fi; }
+nm() { nmcli "$@" 2>&1; }
+
+wifi_on=0; [[ "$(nmcli radio wifi 2>/dev/null)" == enabled ]] && wifi_on=1
+status="$(nmcli -t -f TYPE,STATE,CONNECTION device 2>/dev/null | awk -F: '$2=="connected" && ($1=="wifi"||$1=="ethernet") {print $3; exit}')"
+prompt="Network: ${status:-not connected}"
+
+declare -A ssid_by_label=() sec_by_label=() vpn_by_label=() seen=()
+items=()
+
+if (( wifi_on )); then
+	# IN-USE:SIGNAL:SECURITY:SSID with ':' inside fields escaped as '\:'
+	while IFS= read -r line; do
+		line="${line//\\:/$'\x1f'}"
+		IFS=: read -r inuse signal security ssid <<< "$line"
+		ssid="${ssid//$'\x1f'/:}" security="${security//$'\x1f'/:}"
+		[[ -n "$ssid" ]] || continue                              # hidden networks have no name
+		[[ "$signal" =~ ^[0-9]+$ ]] || signal=0
+		label="$(bars "$signal") $ssid"
+		[[ -n "$security" && "$security" != "--" ]] && label+="  🔒"
+		[[ "$inuse" == "*" ]] && label+="  (connected)"
+		[[ -n "${seen[$ssid]+x}" ]] && continue                    # same network on several access points
+		seen["$ssid"]=1
+		ssid_by_label["$label"]="$ssid"
+		sec_by_label["$label"]="$security"
+		items+=("$label")
+	done < <(nmcli -t -e yes -f IN-USE,SIGNAL,SECURITY,SSID device wifi list 2>/dev/null | sort -t: -k1,1r -k2,2rn)   # connected first, then strongest
+fi
+
+while IFS=: read -r name type active; do
+	case "$type" in
+		vpn|wireguard)
+			if [[ "$active" == yes ]]; then label="VPN on:  $name (turn off)"; else label="VPN off: $name (turn on)"; fi
+			vpn_by_label["$label"]="$name"
+			items+=("$label")
+			;;
+	esac
+done < <(nmcli -t -f NAME,TYPE,ACTIVE connection 2>/dev/null)
+
+[[ -n "$status" ]] && items+=("Disconnect")
+if (( wifi_on )); then items+=("Rescan Wi-Fi" "Turn Wi-Fi off"); else items+=("Turn Wi-Fi on"); fi
+items+=("Advanced settings…")
+
+choice="$(printf '%s\n' "${items[@]}" | menu -p "$prompt")" || exit 0
+[[ -n "$choice" ]] || exit 0
+
+case "$choice" in
+	"Turn Wi-Fi on")  nmcli radio wifi on ;;
+	"Turn Wi-Fi off") nmcli radio wifi off ;;
+	"Rescan Wi-Fi")   nmcli device wifi rescan >/dev/null 2>&1; sleep 2; exec "$0" ;;
+	"Disconnect")
+		dev="$(nmcli -t -f DEVICE,TYPE,STATE device | awk -F: '$3=="connected" && ($2=="wifi"||$2=="ethernet") {print $1; exit}')"
+		[[ -n "$dev" ]] && nmcli device disconnect "$dev" >/dev/null && tell "Disconnected"
+		;;
+	"Advanced settings…") setsid -f nm-connection-editor >/dev/null 2>&1 ;;
+	VPN*)
+		name="${vpn_by_label[$choice]:-}"
+		[[ -n "$name" ]] || exit 0
+		if [[ "$choice" == "VPN on:"* ]]; then out="$(nm connection down id "$name")"
+		else out="$(nm connection up id "$name")"
+		fi
+		tell "${out##*$'\n'}"
+		;;
+	*)
+		ssid="${ssid_by_label[$choice]:-}"
+		[[ -n "$ssid" ]] || exit 0
+		[[ "$choice" == *"(connected)" ]] && exit 0
+		if nmcli -t -f NAME connection show | grep -qxF -- "$ssid"; then
+			out="$(nm connection up id "$ssid")"            # saved network
+		elif [[ -n "${sec_by_label[$choice]}" && "${sec_by_label[$choice]}" != "--" ]]; then
+			pw="$(secret "Password for $ssid")" || exit 0
+			[[ -n "$pw" ]] || exit 0
+			out="$(nm device wifi connect "$ssid" password "$pw")"
+		else
+			out="$(nm device wifi connect "$ssid")"
+		fi
+		if [[ "$out" == *"successfully"* ]]; then tell "Connected to $ssid"; else tell "Couldn't connect to $ssid"; fi
+		;;
+esac
+exit 0

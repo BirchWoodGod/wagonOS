@@ -1,43 +1,39 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=9
+pkgrel=11
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
 license=('MIT')
 depends=(
+  # optional bundles: required for now so existing installs keep their apps when WagonOS
+  # is split; this goes away once installs have them (wagon-update marks them as wanted)
+  'wagonos-gaming' 'wagonos-creator' 'wagonos-dev' 'wagonos-chat'
+  # desktop
+  'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
+  'picom' 'dunst' 'libnotify' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
+  'wagonos-win7-icons' 'ttf-modeseven' 'elementary-xfce-icon-theme' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
-  'wagonos-desktop'
-  'git' 'github-cli' 'openssh' 'zip' 'unzip' 'pacman-contrib' 'fastfetch'
-  'zsh-completions' 'oh-my-posh' 'fzf' 'zoxide' 'eza' 'bat' 'ttf-jetbrains-mono-nerd'
-  # desktop helpers (dwm, ly, st, dmenu, slstatus, slock live in /usr/local/bin)
-  'j4-dmenu-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xsetroot' 'feh' 'polkit' 'picom' 'dunst' 'libnotify' 'polkit-gnome' 'flameshot'
-  'xdg-desktop-portal-gtk' 'elementary-xfce-icon-theme' 'noto-fonts'
+  'zsh-completions' 'oh-my-posh' 'fzf' 'zoxide' 'eza' 'bat' 'ttf-jetbrains-mono-nerd' 'fastfetch'
+  'git' 'openssh' 'zip' 'unzip' 'pacman-contrib' 'python' 'bubblewrap'
   # everyday apps
-  'firefox' 'discord'
-  'thunar' 'thunar-volman' 'thunar-archive-plugin' 'xarchiver' 'gvfs' 'tumbler'
+  'firefox' 'thunar' 'thunar-volman' 'thunar-archive-plugin' 'xarchiver' 'gvfs' 'tumbler'
+  'mpv' 'celluloid' 'cmus' 'mousepad' 'evince' 'gpicview'
+  # system
+  'gparted' 'gnome-disk-utility' 'htop' 'gufw'
   'networkmanager' 'network-manager-applet' 'nm-connection-editor'
-  'pipewire' 'pipewire-pulse' 'wireplumber' 'pavucontrol' 'playerctl'
-  'bluez' 'bluez-utils' 'libpulse' 'python'
-  'nwg-look' 'arandr'
-  'mpv' 'celluloid' 'cmus' 'mousepad'
-  # VMs and the agent sandbox
-  'virt-manager' 'qemu-desktop' 'bubblewrap'
-  # building your projects (Chupathingy, Halo ports, ...)
-  'base-devel' 'clang' 'lld' 'vulkan-headers' 'cmake' 'meson' 'ninja'
-  # gaming, recording, creating
-  'steam' 'gamemode' 'lib32-gamemode' 'mangohud' 'prismlauncher'
-  'wine' 'winetricks'
-  'obs-studio' 'gimp' 'shotcut'
+  'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-vpnc'
+  'pipewire' 'pipewire-pulse' 'wireplumber' 'pavucontrol' 'playerctl' 'libpulse'
+  'bluez' 'bluez-utils'
 )
 source=('zshrc' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
         'wagonfetch' 'wagonos-logo.txt' 'fastfetch.jsonc' 'journald-wagonos.conf'
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
-        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
@@ -59,6 +55,8 @@ package() {
   install -Dm644 "${srcdir}/profile-wagonos.sh" "${pkgdir}/etc/profile.d/wagonos.sh"
   install -Dm644 "${srcdir}/wagonos-cmus.desktop" "${pkgdir}/usr/share/applications/wagonos-cmus.desktop"
   install -Dm755 "${srcdir}/wagon-update"      "${pkgdir}/usr/bin/wagon-update"
+  install -Dm755 "${srcdir}/wagon-network"     "${pkgdir}/usr/bin/wagon-network"
+  install -Dm644 "${srcdir}/appearance-defaults.conf" "${pkgdir}/etc/xdg/wagonos/appearance.conf"
   install -Dm755 "${srcdir}/ly-set"            "${pkgdir}/usr/lib/wagonos/ly-set"
   install -Dm644 "${srcdir}/org.wagonos.ly-set.policy" "${pkgdir}/usr/share/polkit-1/actions/org.wagonos.ly-set.policy"
   install -Dm644 "${srcdir}/wagonos-logo.txt"  "${pkgdir}/usr/share/wagonos/logo.txt"

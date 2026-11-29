@@ -1,0 +1,35 @@
+# WagonOS artwork: Windows 7 icon theme + ModeSeven font (sources are downloaded files,
+# not stored in git: put them next to this PKGBUILD before building).
+#   win7-icons.tar.gz  - "Win7 plasma5up scalable icon theme" by blackysgate.de
+#                        (https://www.pling.com search: Win7 scalable blackysgate), CC BY-NC-SA
+#   modeseven-font.zip - ModeSeven by acb (https://www.fontspace.com/modeseven-font-f2369), freeware
+pkgbase=wagonos-art
+pkgname=(wagonos-win7-icons ttf-modeseven)
+pkgver=2026.11.24
+pkgrel=2
+arch=('any')
+source=('win7-icons.tar.gz' 'modeseven-font.zip')
+noextract=('win7-icons.tar.gz')
+sha256sums=('f6adbab4fcb8910ab574b49158eb35023cd34aeb8b116624b4d955c46f5dcc45'
+            '3bba0de086c285aa124ee8b0a82e4aaf69d46abb0838532012b2c4cbd34cb92f')
+
+package_wagonos-win7-icons() {
+  pkgdesc="Windows 7 style scalable icon theme (blackysgate.de), the WagonOS default icons"
+  license=('CC-BY-NC-SA-4.0')
+  depends=('hicolor-icon-theme')
+  install -d "${pkgdir}/usr/share/icons"
+  bsdtar -xf "${srcdir}/win7-icons.tar.gz" -C "${pkgdir}/usr/share/icons"
+  local t="${pkgdir}/usr/share/icons/Win7-plasma5up-scalable-icontheme-blackysgate.de"
+  # two files in the theme have a '⁄' (U+2044) in their names, which pacman can't store
+  find "$t" -name '*⁄*' -delete
+  find "$t" -type d -exec chmod 755 {} +
+  find "$t" -type f -exec chmod 644 {} +
+  install -Dm644 "$t/COPYING" "${pkgdir}/usr/share/licenses/${pkgname}/COPYING"
+}
+
+package_ttf-modeseven() {
+  pkgdesc="ModeSeven: the BBC Micro / Teletext font (freely distributable), WagonOS default font"
+  license=('LicenseRef-freeware')
+  install -Dm644 "${srcdir}/Modeseven-L3n5.ttf" "${pkgdir}/usr/share/fonts/TTF/Modeseven.ttf"
+  install -Dm644 "${srcdir}/misc/README" "${pkgdir}/usr/share/licenses/${pkgname}/README"
+}

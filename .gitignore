@@ -18,3 +18,5 @@ suckless/slstatus/components/*.o
 # backups made while patching
 *.orig-wagon
 *.pre-*
+packages/wagonos-art/*.tar.gz
+packages/wagonos-art/*.zip

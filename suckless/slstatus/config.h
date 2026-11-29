@@ -64,8 +64,8 @@ static const char unknown_str[] = "n/a";
  * wifi_essid          WiFi ESSID                      interface name (wlan0)
  * wifi_perc           WiFi signal in percent          interface name (wlan0)
  */
-/* WagonOS: \001..\004 are invisible markers. dwm uses them to tell which item was
- * clicked: 1 = music, 2 = Bluetooth, 3 = volume, 4 = the rest (no click action). */
+/* WagonOS: \001..\005 are invisible markers. dwm uses them to tell which item was
+ * clicked: 1 = music, 2 = Bluetooth, 3 = volume, 4 = network, 5 = the rest (no action). */
 static const struct arg args[] = {
 	/* function       format          argument */
 	{ run_command,    "\001%s   ",    "wagon-status music" },
@@ -73,7 +73,7 @@ static const struct arg args[] = {
 	{ run_command,    "\003%s   ",    "wagon-status vol" },
 	{ netspeed_rx,    "\004↓%s ",     "wlp15s0" },
 	{ netspeed_tx,    "↑%s   ",       "wlp15s0" },
-	{ cpu_perc,       "CPU %s%%   ",  NULL },
+	{ cpu_perc,       "\005CPU %s%%   ",  NULL },
 	{ ram_perc,       "RAM %s%%   ",  NULL },
 	{ datetime,       "%s",           "%a %b %d  %I:%M %p" },
 };

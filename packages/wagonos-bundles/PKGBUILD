@@ -1,0 +1,27 @@
+# WagonOS optional bundles: each is a small package that only pulls in a set of apps.
+# The installer offers them as yes/no choices; install or remove one with pacman anytime.
+pkgbase=wagonos-bundles
+pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat)
+pkgver=1.0.0
+pkgrel=1
+arch=('any')
+license=('MIT')
+
+package_wagonos-gaming() {
+  pkgdesc="WagonOS Gaming: Steam, Lutris, Wine, Prism Launcher, gamemode, MangoHud, controllers"
+  depends=('steam' 'gamemode' 'lib32-gamemode' 'mangohud' 'goverlay' 'gamescope' 'lutris'
+           'wine' 'winetricks' 'protontricks' 'prismlauncher' 'game-devices-udev')
+}
+package_wagonos-creator() {
+  pkgdesc="WagonOS Creator: OBS Studio, GIMP, Shotcut, Audacity"
+  depends=('obs-studio' 'gimp' 'shotcut' 'audacity')
+}
+package_wagonos-dev() {
+  pkgdesc="WagonOS Developer: build tools, GitHub CLI, Node.js, virtual machines"
+  depends=('base-devel' 'clang' 'lld' 'vulkan-headers' 'cmake' 'meson' 'ninja'
+           'github-cli' 'nodejs' 'virt-manager' 'qemu-desktop')
+}
+package_wagonos-chat() {
+  pkgdesc="WagonOS Chat: Discord"
+  depends=('discord')
+}

@@ -18,10 +18,11 @@ declare -a A N                  # cell ages: 0 = dead, 1 = newborn, 2.. = older
 # ------------------------------------------------------------------ colours
 accent="#6c71c4"
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf"
-if [[ -r "$conf" ]]; then
-	a="$(sed -n 's/^wagon\.accent:[[:space:]]*\(#[0-9A-Fa-f]\{6\}\)[[:space:]]*$/\1/p' "$conf" | tail -n1)"
+for f in /etc/xdg/wagonos/appearance.conf "$conf"; do   # WagonOS defaults, then yours
+	[[ -r "$f" ]] || continue
+	a="$(sed -n 's/^wagon\.accent:[[:space:]]*\(#[0-9A-Fa-f]\{6\}\)[[:space:]]*$/\1/p' "$f" | tail -n1)"
 	[[ -n "$a" ]] && accent="$a"
-fi
+done
 rgb() { printf '%d;%d;%d' "0x${1:1:2}" "0x${1:3:2}" "0x${1:5:2}"; }
 ACC="$(rgb "$accent")"
 # newborn = accent, then soft greys as cells age; the box is a quiet grey

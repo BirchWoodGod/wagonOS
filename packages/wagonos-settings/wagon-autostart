@@ -24,9 +24,19 @@ fi
 # Compositor, only when terminal transparency is on (Super+S -> Appearance)
 op=100
 conf_a="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf"
-[ -r "$conf_a" ] && op=$(sed -n 's/^wagon\.termopacity:[[:space:]]*\([0-9]*\)[[:space:]]*$/\1/p' "$conf_a" | tail -n1)
+op=$(cat /etc/xdg/wagonos/appearance.conf "$conf_a" 2>/dev/null | sed -n 's/^wagon\.termopacity:[[:space:]]*\([0-9]*\)[[:space:]]*$/\1/p' | tail -n1)
 if [ -n "$op" ] && [ "$op" -lt 100 ] 2>/dev/null && command -v picom >/dev/null 2>&1 && ! running '^picom'; then
 	picom --config /etc/xdg/wagonos/picom.conf >/dev/null 2>&1 &
+fi
+
+# Network icon in the tray: keep nm-applet running (restart it if it ever exits)
+if command -v nm-applet >/dev/null 2>&1; then
+	(
+		while xprop -root >/dev/null 2>&1; do
+			pgrep -u "$uid" -x nm-applet >/dev/null 2>&1 || { nm-applet >/dev/null 2>&1 & }
+			sleep 5
+		done
+	) &
 fi
 
 # Notifications (Discord, Steam, screenshots, volume, ...)

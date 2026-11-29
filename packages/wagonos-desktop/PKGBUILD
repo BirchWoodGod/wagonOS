@@ -1,7 +1,7 @@
 # WagonOS desktop: dwm, st and slstatus (built from ~/claude-workspace/wagonos/suckless)
 pkgname=wagonos-desktop
 pkgver=1.0.0
-pkgrel=4
+pkgrel=6
 pkgdesc="WagonOS dwm, st (with transparency) and status bar (clickable items, appearance settings, reload in place)"
 arch=('x86_64')
 license=('MIT')

@@ -16,7 +16,7 @@ ACCENTS=("Purple #6c71c4" "Blue #3d7fd9" "Teal #1f9e94" "Green #4e9a3a" "Orange 
 # ------------------------------------------------------------ appearance.conf helpers
 get() {   # key default
 	local v=""
-	[[ -r "$appearance" ]] && v="$(sed -n "s/^$1:[[:space:]]*//p" "$appearance" | tail -n1)"
+	v="$(cat /etc/xdg/wagonos/appearance.conf "$appearance" 2>/dev/null | sed -n "s/^$1:[[:space:]]*//p" | tail -n1)"
 	printf '%s' "${v:-$2}"
 }
 set_conf() {   # key value
@@ -341,7 +341,7 @@ items=(
 choice="$(printf '%s\n' "${items[@]}" | menu -p "WagonOS Settings")" || exit 0
 case "$choice" in
 	"Appearance")         appearance_menu ;;
-	"Network and Wi-Fi")  launch nm-connection-editor ;;
+	"Network and Wi-Fi")  launch wagon-network ;;
 	"Bluetooth")          launch wagon-bluetooth ;;
 	"Sound")              launch wagon-audio ;;
 	"Displays")           launch arandr ;;

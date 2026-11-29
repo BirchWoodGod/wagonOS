@@ -3,7 +3,8 @@
 # Usage: wagon-dmenu [dmenu options...]   e.g. wagon-dmenu -i -l 15 -p "Prompt"
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/appearance.conf"
 accent="#6c71c4" family="monospace" size=12
-if [[ -r "$conf" ]]; then
+for f in /etc/xdg/wagonos/appearance.conf "$conf"; do   # WagonOS defaults, then yours
+	[[ -r "$f" ]] || continue
 	while IFS=: read -r key value; do
 		value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
 		case "$key" in
@@ -11,7 +12,7 @@ if [[ -r "$conf" ]]; then
 			wagon.font)    [[ "$value" =~ ^[A-Za-z0-9\ _-]{1,48}$ ]] && family="$value" ;;
 			wagon.barsize) [[ "$value" =~ ^[0-9]+$ ]] && (( value >= 6 && value <= 32 )) && size="$value" ;;
 		esac
-	done < "$conf"
-fi
+	done < "$f"
+done
 (( size > 8 )) && size=$(( size - 2 ))
 exec dmenu -fn "$family:size=$size" -nb "#222222" -nf "#bbbbbb" -sb "$accent" -sf "#eeeeee" "$@"

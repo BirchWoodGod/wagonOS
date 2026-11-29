@@ -11,12 +11,12 @@ for b in dwm st slstatus; do
 done
 export PKGDEST="$HERE/repo" SRCDEST="$HERE/build/src" BUILDDIR="$HERE/build"
 mkdir -p "$PKGDEST" "$SRCDEST"
-for p in oh-my-posh wagonos-desktop wagonos-settings; do
+for p in oh-my-posh wagonos-desktop wagonos-settings wagonos-bundles wagonos-art; do
 	(cd "packages/$p" && makepkg -f -d --noconfirm >/dev/null)
 	echo "built $p"
 done
 # keep only the newest file of each package, then rebuild the index
-for p in oh-my-posh wagonos-desktop wagonos-settings; do
+for p in oh-my-posh wagonos-desktop wagonos-settings wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-win7-icons ttf-modeseven; do
 	mapfile -t files < <(ls -1t repo/"$p"-[0-9]*.pkg.tar.zst 2>/dev/null)
 	if (( ${#files[@]} > 1 )); then rm -f -- "${files[@]:1}"; fi
 done

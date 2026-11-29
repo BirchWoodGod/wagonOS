@@ -1163,7 +1163,10 @@ wagonfont(void)
 	else
 		return NULL;
 	XrmInitialize();
-	if (!(db = XrmGetFileDatabase(path)))
+	/* WagonOS defaults first, then your own settings on top */
+	db = XrmGetFileDatabase("/etc/xdg/wagonos/appearance.conf");
+	XrmCombineFileDatabase(path, &db, True);
+	if (!db)
 		return NULL;
 	if (XrmGetResource(db, "wagon.font", "wagon.font", &type, &v) && v.addr) {
 		len = strlen(v.addr);
@@ -1211,7 +1214,10 @@ wagonopacity(void)
 	else
 		return;
 	XrmInitialize();
-	if (!(db = XrmGetFileDatabase(path)))
+	/* WagonOS defaults first, then your own settings on top */
+	db = XrmGetFileDatabase("/etc/xdg/wagonos/appearance.conf");
+	XrmCombineFileDatabase(path, &db, True);
+	if (!db)
 		return;
 	if (XrmGetResource(db, "wagon.termopacity", "wagon.termopacity", &type, &v) && v.addr) {
 		n = strtol(v.addr, &end, 10);

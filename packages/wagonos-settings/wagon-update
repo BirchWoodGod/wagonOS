@@ -2,6 +2,9 @@
 # wagon-update - update everything (Super+S -> Update system), then offer to remove
 # packages nothing needs anymore. pacman lists them and asks before removing anything.
 sudo pacman -Syu
+# Bundles you have installed are wanted, even if nothing else needs them.
+mapfile -t bundles < <(pacman -Qq wagonos-gaming wagonos-creator wagonos-dev wagonos-chat 2>/dev/null)
+if (( ${#bundles[@]} )); then sudo pacman -D --asexplicit "${bundles[@]}" >/dev/null; fi
 mapfile -t orphans < <(pacman -Qdtq 2>/dev/null)
 if (( ${#orphans[@]} )); then
 	echo

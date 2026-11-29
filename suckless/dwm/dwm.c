@@ -2636,7 +2636,10 @@ loadwagonconfig(void)
 	else
 		return;
 	XrmInitialize();
-	if (!(db = XrmGetFileDatabase(path)))
+	/* WagonOS defaults first, then your own settings on top */
+	db = XrmGetFileDatabase("/etc/xdg/wagonos/appearance.conf");
+	XrmCombineFileDatabase(path, &db, True);
+	if (!db)
 		return;
 	const char *family = "monospace";
 	int size = 12;
