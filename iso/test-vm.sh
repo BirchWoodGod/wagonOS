@@ -79,12 +79,12 @@ guided)   # the interactive installer, a screenshot of every screen (installs on
 	keys ret; sleep 2;  shot guided-03-disk
 	keys ret; sleep 2;  shot guided-04-confirm-erase
 	type_text vda; keys ret; sleep 2; shot guided-05-timezone
-	keys u ret; sleep 2; shot guided-06-computer-name
+	type_text chic; sleep 2; keys ret; sleep 2; shot guided-06-computer-name
 	keys ret; sleep 2;  shot guided-07-username
 	type_text wagon; keys ret; sleep 2; shot guided-08-password
 	type_text wagontest; keys ret; sleep 1; type_text wagontest; keys ret; sleep 2; shot guided-09-bundles
-	keys spc; sleep 1; keys ret; sleep 2; shot guided-10-summary
-	keys ret; sleep 40; shot guided-11-installing
+	keys x; sleep 1; keys ret; sleep 2; shot guided-10-summary          # x: no extras, for a quick install
+	keys left; sleep 1; keys ret; sleep 40; shot guided-11-installing
 	# finished when the disk is big (packages written) and has stopped growing for a minute
 	last=0 same=0
 	for _ in $(seq 1 80); do

@@ -27,7 +27,7 @@ sof-firmware
 manjaro-keyring
 archlinux-keyring
 pacman-mirrors
-dialog
+gum
 sudo
 nano
 less
