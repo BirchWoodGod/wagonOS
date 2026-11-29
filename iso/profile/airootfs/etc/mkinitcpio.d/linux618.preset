@@ -1,0 +1,6 @@
+# mkinitcpio preset for the WagonOS live system (Manjaro linux618 kernel)
+PRESETS=('archiso')
+
+ALL_kver='/boot/vmlinuz-6.18-x86_64'
+archiso_config='/etc/mkinitcpio.conf.d/archiso.conf'
+archiso_image="/boot/initramfs-6.18-x86_64.img"

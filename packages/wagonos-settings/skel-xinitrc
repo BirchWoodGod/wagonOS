@@ -1,0 +1,6 @@
+#!/bin/sh
+# WagonOS desktop session (Ly runs this when you log in).
+xset -dpms
+xset s off
+wagon-autostart &
+exec dwm

@@ -1,16 +1,13 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=13
+pkgrel=14
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
 license=('MIT')
 depends=(
-  # optional bundles: required for now so existing installs keep their apps when WagonOS
-  # is split; this goes away once installs have them (wagon-update marks them as wanted)
-  'wagonos-gaming' 'wagonos-creator' 'wagonos-dev' 'wagonos-chat'
   # desktop
-  'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
+  'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xset' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
   'picom' 'dunst' 'libnotify' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
   'wagonos-win7-icons' 'ttf-modeseven' 'elementary-xfce-icon-theme' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
@@ -32,8 +29,8 @@ source=('zshrc' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-setting
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
-        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
@@ -59,6 +56,8 @@ package() {
   install -Dm644 "${srcdir}/appearance-defaults.conf" "${pkgdir}/etc/xdg/wagonos/appearance.conf"
   install -Dm755 "${srcdir}/wagon-installed"   "${pkgdir}/usr/bin/wagon-installed"
   install -Dm644 "${srcdir}/wagonfetch.awk"    "${pkgdir}/usr/share/wagonos/wagonfetch.awk"
+  install -Dm755 "${srcdir}/skel-xinitrc"      "${pkgdir}/etc/skel/.xinitrc"
+  install -Dm644 "${srcdir}/skel-zshrc"        "${pkgdir}/etc/skel/.zshrc"
   install -Dm755 "${srcdir}/ly-set"            "${pkgdir}/usr/lib/wagonos/ly-set"
   install -Dm644 "${srcdir}/org.wagonos.ly-set.policy" "${pkgdir}/usr/share/polkit-1/actions/org.wagonos.ly-set.policy"
   install -Dm644 "${srcdir}/wagonos-logo.txt"  "${pkgdir}/usr/share/wagonos/logo.txt"

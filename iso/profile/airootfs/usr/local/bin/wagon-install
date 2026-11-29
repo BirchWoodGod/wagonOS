@@ -1,0 +1,231 @@
+#!/bin/bash
+# wagon-install - the WagonOS installer (text mode, like Ubuntu Server's).
+#
+# Erases ONE disk you choose (you type its name to confirm) and installs WagonOS on it:
+# Manjaro base + kernel, the WagonOS desktop (dwm, Ly, ...) and the bundles you pick.
+#
+# Test mode (virtual machines only): QEMU's fw_cfg entry opt/wagonos/answers holds
+# KEY=value lines (DISK HOSTNAME USERNAME PASSWORD TIMEZONE KEYMAP BUNDLES) and skips the
+# questions. Real hardware never has that entry.
+set -Euo pipefail
+
+TITLE="WagonOS installer"
+MNT=/mnt
+LOG=/var/log/wagon-install.log
+REPO=/opt/wagonos/repo
+REMOTE_REPO="https://github.com/BirchWoodGod/wagonOS/releases/download/repo"
+ANSWERS=/sys/firmware/qemu_fw_cfg/by_name/opt/wagonos/answers/raw
+BASE_PKGS=(base linux618 linux-firmware amd-ucode intel-ucode mkinitcpio grub efibootmgr os-prober
+           btrfs-progs dosfstools sudo manjaro-system manjaro-release manjaro-keyring archlinux-keyring
+           pacman-mirrors mhwd mhwd-db networkmanager wagonos-settings)
+
+D() { dialog --backtitle "$TITLE" "$@" 3>&1 1>&2 2>&3; }   # dialog, answer on stdout
+die() {
+	clear; echo "Installation stopped: $*"; echo "Details: $LOG"
+	if [[ -r "$ANSWERS" && -w /dev/ttyS0 ]]; then { echo "WAGONOS-INSTALL-FAILED $*"; tail -n 40 "$LOG"; } > /dev/ttyS0; fi
+	exit 1
+}
+trap 'die "a command failed (line $LINENO)"' ERR
+
+[[ $EUID -eq 0 ]] || { echo "Run the installer as root."; exit 1; }
+: > "$LOG"
+
+# ------------------------------------------------------------------ answers (test mode)
+modprobe qemu_fw_cfg 2>/dev/null || true    # only exists in virtual machines
+AUTO=0
+declare -A A=()
+if [[ -r "$ANSWERS" ]]; then
+	AUTO=1
+	while IFS='=' read -r k v; do [[ -n "$k" && "$k" != \#* ]] && A["$k"]="$v"; done < "$ANSWERS"
+fi
+ask() { local key=$1; shift; if (( AUTO )); then printf '%s' "${A[$key]:-}"; else "$@"; fi; }
+
+# ------------------------------------------------------------------ welcome + network
+if (( ! AUTO )); then
+	D --title "Welcome" --yes-label "Start" --no-label "Exit to a shell" --yesno \
+"Welcome to WagonOS.\n\nThis installer erases one disk you choose and puts WagonOS on it.\nYou'll confirm everything on a summary screen before anything is written.\n\nYou need an internet connection: packages are downloaded during the install." 13 70 \
+		|| { clear; echo "Type  wagon-install  to start the installer again."; exit 0; }
+fi
+online() { curl -fsS --max-time 8 -o /dev/null https://repo.manjaro.org/ 2>/dev/null || curl -fsS --max-time 8 -o /dev/null https://github.com/ 2>/dev/null; }
+until online; do
+	(( AUTO )) && die "no internet connection"
+	if D --title "No internet" --yes-label "Set up Wi-Fi" --no-label "Try again" --yesno \
+		"WagonOS can't reach the internet.\n\nPlug in a network cable and choose Try again, or set up Wi-Fi." 10 64; then
+		nmtui-connect || true
+	else
+		sleep 2
+	fi
+done
+
+# ------------------------------------------------------------------ keyboard
+keymap="$(ask KEYMAP D --title "Keyboard" --default-item us --menu "Keyboard layout:" 18 50 10 \
+	us "English (US)" uk "English (UK)" de "German" fr "French" es "Spanish" it "Italian" \
+	pt-latin1 "Portuguese" br-abnt2 "Brazilian" se-lat6 "Swedish" no-latin1 "Norwegian" \
+	dk-latin1 "Danish" "fi" "Finnish" pl2 "Polish" ru "Russian" jp106 "Japanese")" || exit 0
+keymap="${keymap:-us}"
+loadkeys "$keymap" 2>/dev/null || true
+
+# ------------------------------------------------------------------ disk
+boot_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || echo /dev/null)" 2>/dev/null || true)"
+mapfile -t disks < <(lsblk -dpno NAME,SIZE,TYPE,MODEL | awk '$3=="disk" {name=$1; size=$2; $1=$2=$3=""; sub(/^ +/,""); print name "|" size "|" $0}')
+items=()
+for d in "${disks[@]}"; do
+	IFS='|' read -r name size model <<< "$d"
+	[[ -n "$boot_disk" && "$name" == "/dev/$boot_disk" ]] && continue      # not the USB stick we booted from
+	items+=("$name" "$size ${model:-disk}")
+done
+(( ${#items[@]} )) || die "no disk found to install on"
+disk="$(ask DISK D --title "Disk" --menu "Install WagonOS on which disk?\n\nEverything on it will be ERASED." 16 70 6 "${items[@]}")" || exit 0
+[[ -b "$disk" ]] || die "$disk is not a disk"
+if (( ! AUTO )); then
+	confirm="$(D --title "Erase $disk?" --inputbox "ALL data on $disk will be erased.\n\nType the disk's name ($(basename "$disk")) to confirm:" 11 64)" || exit 0
+	[[ "$confirm" == "$(basename "$disk")" ]] || die "the disk name didn't match; nothing was changed"
+fi
+
+# ------------------------------------------------------------------ time zone
+if (( AUTO )); then
+	tz="${A[TIMEZONE]:-UTC}"
+else
+	mapfile -t regions < <(timedatectl list-timezones | cut -d/ -f1 | sort -u | grep -v '^UTC$')
+	menu_items=(); for r in "${regions[@]}" UTC; do menu_items+=("$r" "-"); done
+	region="$(D --title "Time zone" --menu "Region:" 20 50 12 "${menu_items[@]}")" || exit 0
+	if [[ "$region" == UTC ]]; then
+		tz=UTC
+	else
+		mapfile -t cities < <(timedatectl list-timezones | grep "^$region/")
+		menu_items=(); for c in "${cities[@]}"; do menu_items+=("$c" "-"); done
+		tz="$(D --title "Time zone" --menu "City:" 22 60 15 "${menu_items[@]}")" || exit 0
+	fi
+fi
+[[ -e "/usr/share/zoneinfo/$tz" ]] || die "unknown time zone $tz"
+
+# ------------------------------------------------------------------ names + password
+valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; }
+while :; do
+	hostname="$(ask HOSTNAME D --title "Computer name" --inputbox "Name for this computer (letters, numbers, -):" 9 60 "wagonos")" || exit 0
+	[[ "$hostname" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] && break
+	(( AUTO )) && die "bad hostname in answers"
+	D --msgbox "That name can only use letters, numbers and '-'." 7 56
+done
+while :; do
+	username="$(ask USERNAME D --title "Your account" --inputbox "Username (lowercase, no spaces):" 9 60)" || exit 0
+	valid_name "$username" && [[ "$username" != root ]] && break
+	(( AUTO )) && die "bad username in answers"
+	D --msgbox "Use lowercase letters, numbers, '-' and '_', starting with a letter." 7 70
+done
+while :; do
+	if (( AUTO )); then password="${A[PASSWORD]:-}"; [[ -n "$password" ]] || die "no password in answers"; break; fi
+	password="$(D --title "Password" --insecure --passwordbox "Password for $username (also used for sudo):" 9 60)" || exit 0
+	password2="$(D --title "Password" --insecure --passwordbox "Type it again:" 9 60)" || exit 0
+	[[ -n "$password" && "$password" == "$password2" ]] && break
+	D --msgbox "The passwords were empty or didn't match. Try again." 7 60
+done
+
+# ------------------------------------------------------------------ bundles
+if (( AUTO )); then
+	read -r -a bundles <<< "${A[BUNDLES]:-}"
+else
+	sel="$(D --title "Bundles" --separate-output --checklist "Extras to install (space to toggle). You can add or remove them later with pacman." 15 76 4 \
+		wagonos-gaming  "Gaming: Steam, Lutris, Wine, Prism Launcher, MangoHud" on \
+		wagonos-creator "Creator: OBS Studio, GIMP, Shotcut, Audacity" off \
+		wagonos-dev     "Developer: build tools, GitHub CLI, Node.js, VMs" off \
+		wagonos-chat    "Chat: Discord" off)" || exit 0
+	mapfile -t bundles <<< "$sel"
+fi
+for b in "${bundles[@]}"; do [[ -z "$b" || "$b" =~ ^wagonos-(gaming|creator|dev|chat)$ ]] || die "unknown bundle $b"; done
+
+uefi=0; [[ -d /sys/firmware/efi ]] && uefi=1
+if (( ! AUTO )); then
+	D --title "Ready to install" --yes-label "Install" --no-label "Cancel" --yesno \
+"Disk:       $disk  (will be ERASED)\nBoot mode:  $( ((uefi)) && echo UEFI || echo BIOS)\nKeyboard:   $keymap\nTime zone:  $tz\nComputer:   $hostname\nUser:       $username\nBundles:    ${bundles[*]:-none}\n\nInstall now?" 16 64 || { clear; echo "Cancelled. Nothing was changed."; exit 0; }
+fi
+
+# ------------------------------------------------------------------ install
+serial() { (( AUTO )) && [[ -w /dev/ttyS0 ]] && echo "$*" > /dev/ttyS0 || true; }   # test mode: progress for the VM log
+step() { echo "== $*" >> "$LOG"; serial "WAGONOS-STEP $*"; if (( AUTO )); then echo "== $*"; else echo "XXX"; echo "$1"; echo "$2"; echo "XXX"; fi; }
+run()  { "$@" >> "$LOG" 2>&1; }
+install_all() {
+	step 2 "Partitioning $disk"
+	run swapoff -a || true
+	umount -R "$MNT" 2>/dev/null || true
+	run wipefs -af "$disk"
+	run sgdisk --zap-all "$disk"
+	if (( uefi )); then
+		run sgdisk -n1:0:+512M -t1:EF00 -c1:EFI -n2:0:0 -t2:8300 -c2:WagonOS "$disk"
+	else
+		run sgdisk -n1:0:+1M -t1:EF02 -c1:BIOS -n2:0:0 -t2:8300 -c2:WagonOS "$disk"
+	fi
+	run partprobe "$disk"; udevadm settle
+	local p1 p2
+	p1="$(lsblk -lnpo NAME "$disk" | sed -n 2p)"; p2="$(lsblk -lnpo NAME "$disk" | sed -n 3p)"
+	[[ -b "$p2" ]] || return 1
+
+	step 5 "Creating file systems"
+	run mkfs.btrfs -f -L WagonOS "$p2"
+	run mount "$p2" "$MNT"
+	run btrfs subvolume create "$MNT/@"; run btrfs subvolume create "$MNT/@home"; run btrfs subvolume create "$MNT/@cache"; run btrfs subvolume create "$MNT/@log"
+	run umount "$MNT"
+	local o="noatime,compress=zstd:1"
+	run mount -o "$o,subvol=@" "$p2" "$MNT"
+	mkdir -p "$MNT"/{home,var/cache,var/log,boot/efi}
+	run mount -o "$o,subvol=@home" "$p2" "$MNT/home"
+	run mount -o "$o,subvol=@cache" "$p2" "$MNT/var/cache"
+	run mount -o "$o,subvol=@log" "$p2" "$MNT/var/log"
+	if (( uefi )); then run mkfs.fat -F32 -n EFI "$p1"; run mount "$p1" "$MNT/boot/efi"; fi
+
+	step 10 "Downloading and installing packages (this takes a while)"
+	local conf=/tmp/wagon-pacman.conf
+	sed '/^\[wagonos\]/,$d' /etc/pacman.conf > "$conf"
+	printf '\n[wagonos]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$REPO" >> "$conf"
+	run pacstrap -C "$conf" "$MNT" "${BASE_PKGS[@]}" "${bundles[@]}"
+
+	step 75 "Setting up the system"
+	genfstab -U "$MNT" >> "$MNT/etc/fstab"
+	# updates for WagonOS packages come from the online repo
+	printf '\n[wagonos]\nSigLevel = Optional TrustAll\nServer = %s\n' "$REMOTE_REPO" >> "$MNT/etc/pacman.conf"
+	ln -sf "/usr/share/zoneinfo/$tz" "$MNT/etc/localtime"
+	sed -i 's/^#en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' "$MNT/etc/locale.gen"
+	echo "LANG=en_US.UTF-8" > "$MNT/etc/locale.conf"
+	echo "KEYMAP=$keymap" > "$MNT/etc/vconsole.conf"
+	echo "$hostname" > "$MNT/etc/hostname"
+	printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s.localdomain %s\n' "$hostname" "$hostname" > "$MNT/etc/hosts"
+	echo '%wheel ALL=(ALL:ALL) ALL' > "$MNT/etc/sudoers.d/10-wheel"; chmod 440 "$MNT/etc/sudoers.d/10-wheel"
+	[[ -f "$MNT/etc/ly/config.ini" ]] && sed -i 's/^animation = .*/animation = colormix/' "$MNT/etc/ly/config.ini"
+	cat > "$MNT/root/wagon-setup.sh" <<SETUP
+set -e
+locale-gen
+hwclock --systohc || true
+useradd -m -G wheel,video,audio,input,storage,network -s /bin/zsh "$username"
+printf '%s:%s\n' "$username" "\$WAGON_PW" | chpasswd
+passwd -l root
+mhwd -a pci free 0300 || true
+mkinitcpio -P
+systemctl enable NetworkManager bluetooth systemd-timesyncd ly@tty2
+systemctl disable getty@tty2 || true
+SETUP
+	WAGON_PW="$password" run arch-chroot "$MNT" bash /root/wagon-setup.sh   # password only via the environment
+	rm -f "$MNT/root/wagon-setup.sh"
+
+	step 90 "Installing the boot loader"
+	if (( uefi )); then
+		run arch-chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=WagonOS --recheck
+		run arch-chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck   # firmware that ignores boot entries
+	else
+		run arch-chroot "$MNT" grub-install --target=i386-pc --recheck "$disk"
+	fi
+	sed -i 's/^GRUB_DISTRIBUTOR=.*/GRUB_DISTRIBUTOR="WagonOS"/' "$MNT/etc/default/grub"
+	run arch-chroot "$MNT" grub-mkconfig -o /boot/grub/grub.cfg
+
+	step 100 "Done"
+	sync
+	umount -R "$MNT"
+	: > /tmp/wagon-install.done
+}
+rm -f /tmp/wagon-install.done
+if (( AUTO )); then install_all; else install_all | D --title "Installing" --gauge "Starting..." 8 70 0; fi
+[[ -e /tmp/wagon-install.done ]] || die "the installation did not finish"
+
+if (( AUTO )); then serial "WAGONOS-INSTALL-OK"; poweroff; fi
+D --title "Done" --yes-label "Restart" --no-label "Shell" --yesno \
+	"WagonOS is installed.\n\nRemove the USB stick, then restart.\nLog in as $username on the login screen." 10 60 && reboot
+clear

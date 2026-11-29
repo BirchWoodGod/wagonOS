@@ -20,3 +20,5 @@ suckless/slstatus/components/*.o
 *.pre-*
 packages/wagonos-art/*.tar.gz
 packages/wagonos-art/*.zip
+iso/out/
+iso/profile/airootfs/opt/wagonos/repo/
