@@ -1,7 +1,7 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=14
+pkgrel=15
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
 license=('MIT')
@@ -13,7 +13,7 @@ depends=(
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
   'zsh-completions' 'oh-my-posh' 'fzf' 'zoxide' 'eza' 'bat' 'ttf-jetbrains-mono-nerd' 'fastfetch'
-  'git' 'openssh' 'zip' 'unzip' 'pacman-contrib' 'python' 'bubblewrap'
+  'git' 'curl' 'openssh' 'zip' 'unzip' 'pacman-contrib' 'python' 'bubblewrap'
   # everyday apps
   'firefox' 'thunar' 'thunar-volman' 'thunar-archive-plugin' 'xarchiver' 'gvfs' 'tumbler'
   'mpv' 'celluloid' 'cmus' 'mousepad' 'evince' 'gpicview'
@@ -29,8 +29,8 @@ source=('zshrc' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-setting
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
-        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
@@ -58,6 +58,7 @@ package() {
   install -Dm644 "${srcdir}/wagonfetch.awk"    "${pkgdir}/usr/share/wagonos/wagonfetch.awk"
   install -Dm755 "${srcdir}/skel-xinitrc"      "${pkgdir}/etc/skel/.xinitrc"
   install -Dm644 "${srcdir}/skel-zshrc"        "${pkgdir}/etc/skel/.zshrc"
+  install -Dm755 "${srcdir}/wagon"             "${pkgdir}/usr/bin/wagon"
   install -Dm755 "${srcdir}/ly-set"            "${pkgdir}/usr/lib/wagonos/ly-set"
   install -Dm644 "${srcdir}/org.wagonos.ly-set.policy" "${pkgdir}/usr/share/polkit-1/actions/org.wagonos.ly-set.policy"
   install -Dm644 "${srcdir}/wagonos-logo.txt"  "${pkgdir}/usr/share/wagonos/logo.txt"

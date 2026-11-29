@@ -32,6 +32,13 @@ trap 'die "a command failed (line $LINENO)"' ERR
 
 # ------------------------------------------------------------------ answers (test mode)
 modprobe qemu_fw_cfg 2>/dev/null || true    # only exists in virtual machines
+# Test hook (virtual machines only): run a newer installer handed in through QEMU fw_cfg,
+# so installer fixes can be tested without rebuilding the ISO.
+DEV=/sys/firmware/qemu_fw_cfg/by_name/opt/wagonos/installer/raw
+if [[ -r "$DEV" && -z "${WAGON_INSTALL_DEV:-}" ]]; then
+	cp "$DEV" /tmp/wagon-install-dev && chmod 755 /tmp/wagon-install-dev
+	WAGON_INSTALL_DEV=1 exec /tmp/wagon-install-dev "$@"
+fi
 AUTO=0
 declare -A A=()
 if [[ -r "$ANSWERS" ]]; then
@@ -162,16 +169,17 @@ install_all() {
 
 	step 5 "Creating file systems"
 	run mkfs.btrfs -f -L WagonOS "$p2"
-	run mount "$p2" "$MNT"
+	run mount -t btrfs "$p2" "$MNT"
 	run btrfs subvolume create "$MNT/@"; run btrfs subvolume create "$MNT/@home"; run btrfs subvolume create "$MNT/@cache"; run btrfs subvolume create "$MNT/@log"
 	run umount "$MNT"
 	local o="noatime,compress=zstd:1"
-	run mount -o "$o,subvol=@" "$p2" "$MNT"
+	run mount -t btrfs -o "$o,subvol=@" "$p2" "$MNT"
 	mkdir -p "$MNT"/{home,var/cache,var/log,boot/efi}
-	run mount -o "$o,subvol=@home" "$p2" "$MNT/home"
-	run mount -o "$o,subvol=@cache" "$p2" "$MNT/var/cache"
-	run mount -o "$o,subvol=@log" "$p2" "$MNT/var/log"
-	if (( uefi )); then run mkfs.fat -F32 -n EFI "$p1"; run mount "$p1" "$MNT/boot/efi"; fi
+	run mount -t btrfs -o "$o,subvol=@home" "$p2" "$MNT/home"
+	run mount -t btrfs -o "$o,subvol=@cache" "$p2" "$MNT/var/cache"
+	run mount -t btrfs -o "$o,subvol=@log" "$p2" "$MNT/var/log"
+	# say the type: the live system's mount otherwise probes squashfs first and fails
+	if (( uefi )); then run mkfs.fat -F32 -n EFI "$p1"; run mount -t vfat "$p1" "$MNT/boot/efi"; fi
 
 	step 10 "Downloading and installing packages (this takes a while)"
 	local conf=/tmp/wagon-pacman.conf

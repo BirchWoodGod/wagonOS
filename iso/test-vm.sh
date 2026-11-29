@@ -38,7 +38,8 @@ install)
 		"TIMEZONE=America/Chicago" "KEYMAP=us" "BUNDLES=${BUNDLES:-}" > "$VM/answers"
 	: > "$VM/serial-$mode.log"
 	echo "installing ($mode) from $(basename "$iso") ..."
-	timeout 3600 "${qemu_base[@]}" -cdrom "$iso" -boot d -fw_cfg name=opt/wagonos/answers,file="$VM/answers" &
+	timeout 3600 "${qemu_base[@]}" -cdrom "$iso" -boot d -fw_cfg name=opt/wagonos/answers,file="$VM/answers" \
+		-fw_cfg name=opt/wagonos/installer,file="$HERE/profile/airootfs/usr/local/bin/wagon-install" &
 	pid=$!
 	sleep 60; shot "install-$mode-boot"
 	wait "$pid" || true
