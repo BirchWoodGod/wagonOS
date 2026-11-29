@@ -9,7 +9,7 @@ in_term() { launch st -e "$@"; }
 
 conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos"
 appearance="$conf_dir/appearance.conf"
-WALLPAPERS=(xcolormix doomfire xmatrix xrain xstarfield xplasma xfireflies xgameoflife xblackhole)
+WALLPAPERS=(xcolormix doomfire xmatrix xrain xstarfield xfireflies xgameoflife xblackhole)
 ACCENTS=("Purple #6c71c4" "Blue #3d7fd9" "Teal #1f9e94" "Green #4e9a3a" "Orange #d9822b"
          "Red #d33a3a" "Pink #d3449b" "Gray #7a7a7a")
 

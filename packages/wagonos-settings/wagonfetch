@@ -1,13 +1,13 @@
 #!/bin/bash
-# wagonfetch - fastfetch with a live logo in your WagonOS accent colour: Ly's ColorMix
-# shader (default) or Conway's Game of Life.
+# wagonfetch - fastfetch with a live logo that matches your live wallpaper (colormix,
+# Game of Life, Matrix, Doom fire, starfield, rain, fireflies, black hole).
 #
 # In zsh (WagonOS shell) the animation keeps running while you type at the prompt and
 # stops as soon as you run a command, clear the screen or resize the terminal (or after
 # 5 minutes). Elsewhere it animates until you press a key. Plain fastfetch when the
 # output isn't a terminal.
 #
-#   wagonfetch [colormix|life] [fastfetch options]
+#   wagonfetch [colormix|life|matrix|doom|stars|rain|fireflies|blackhole] [fastfetch options]
 #   wagonfetch --static     print one frame as a fastfetch logo file (used for packaging)
 set -uo pipefail
 
@@ -26,8 +26,6 @@ for f in /etc/xdg/wagonos/appearance.conf "$conf"; do   # WagonOS defaults, then
 done
 rgb() { printf '%d;%d;%d' "0x${1:1:2}" "0x${1:3:2}" "0x${1:5:2}"; }
 ACC="$(rgb "$accent")"
-# newborn = accent, then soft greys as cells age; the box is a quiet grey
-CELL=("" "$ACC" "200;200;200" "150;150;150" "110;110;110")
 BOX="90;90;90"
 
 # ------------------------------------------------------------------ game of life
@@ -56,47 +54,6 @@ life_step() {   # wraps around the edges so patterns keep moving
 	ALIVE=$alive
 }
 
-# ------------------------------------------------------------------ drawing
-# render [row] -> the box as text. With a row, each line is placed at that absolute screen
-# row (for drawing from the background); without, plain lines.
-render() {
-	local row="${1:-}" out="" y x t b line cur want esc=$'\e' rs=$'\e[0m' title=" WagonOS "
-	local top="╭─${esc}[38;2;${ACC}m${title}${esc}[38;2;${BOX}m" bottom="╰"
-	for (( x = ${#title} + 1; x < W; x++ )); do top+="─"; done
-	for (( x = 0; x < W; x++ )); do bottom+="─"; done
-	[[ -n "$row" ]] && out+="${esc}[${row};1H"
-	out+="${esc}[38;2;${BOX}m${top}╮${rs}"
-	for (( y = 0; y < H; y += 2 )); do
-		out+=$'\n'
-		[[ -n "$row" ]] && out+="${esc}[$(( row + 1 + y / 2 ));1H"
-		line="${esc}[38;2;${BOX}m│${rs}" cur=""
-		for (( x = 0; x < W; x++ )); do
-			t=${A[y * W + x]} b=${A[(y + 1) * W + x]}
-			if (( t == 0 && b == 0 )); then
-				if [[ -n "$cur" ]]; then line+="$rs"; cur=""; fi
-				line+=" "
-				continue
-			fi
-			if   (( b == 0 || t == b )); then want="38;2;${CELL[t]}"
-			elif (( t == 0 ));           then want="38;2;${CELL[b]}"
-			else                              want="38;2;${CELL[t]};48;2;${CELL[b]}"
-			fi
-			if [[ "$want" != "$cur" ]]; then line+="${rs}${esc}[${want}m"; cur="$want"; fi
-			if   (( t && t == b )); then line+="█"
-			elif (( t ));           then line+="▀"
-			else                         line+="▄"
-			fi
-		done
-		line+="${rs}${esc}[38;2;${BOX}m│${rs}"
-		out+="$line"
-	done
-	out+=$'\n'
-	[[ -n "$row" ]] && out+="${esc}[$(( row + BOXH - 1 ));1H"
-	out+="${esc}[38;2;${BOX}m${bottom}╯${rs}"
-	printf '%s' "$out"
-}
-
-# One plain frame with fastfetch colour codes ($1 = box, $2 = cells), for the package's logo.
 render_static() {
 	local y x t b line title=" WagonOS " top="\$1╭─" bottom="\$1╰"
 	top+="$title"
@@ -118,56 +75,12 @@ render_static() {
 	printf '%s╯\n' "$bottom"
 }
 
-# ------------------------------------------------------------------ colormix
-# Port of Ly's ColorMix animation (the same shader as the xcolormix wallpaper): a
-# three-step UV feedback warp, banded through 12 colours mixed from 3 base colours.
-# Colours: your accent, a light accent and a deep accent. awk does the maths (bash has no floats).
-CM_MODS="$(awk -v r="$RANDOM$RANDOM" 'BEGIN{srand(r); printf "%f %f", rand()*6.2831853, rand()*6.2831853}')"
-cm_render() {   # cm_render FRAME [ROW]
-	awk -v f="$1" -v row="${2:-}" -v W="$W" -v H="$H" -v acc="$ACC" -v box="$BOX" -v mods="$CM_MODS" '
-	function mix(a, b, d,   pa, pb) {
-		split(a, pa, ";"); split(b, pb, ";")
-		return int(pa[1]*d + pb[1]*(1-d)) ";" int(pa[2]*d + pb[2]*(1-d)) ";" int(pa[3]*d + pb[3]*(1-d))
-	}
-	BEGIN {
-		split(mods, m, " "); cm = m[1]; sm = m[2]
-		split(acc, a, ";"); c1 = acc
-		c2 = mix(acc, "255;255;255", 0.45)                     # light accent
-		c3 = int(a[1]/4) ";" int(a[2]/4) ";" int(a[3]/4)       # deep accent
-		p1[0]=c1; p2[0]=c2; p1[1]=c2; p2[1]=c3; p1[2]=c3; p2[2]=c1
-		d[0]=1; d[1]=0.75; d[2]=0.5; d[3]=0.25
-		for (p = 0; p < 3; p++) for (k = 0; k < 4; k++) pal[p*4+k] = mix(p1[p], p2[p], d[k])
-		t = f * 0.06
-		for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-			ux = (2*x - W) / (2*H); uy = (2*y - H) / H; u2x = 0; u2y = 0
-			for (i = 0; i < 3; i++) {
-				l = sqrt(ux*ux + uy*uy); u2x += ux + l; u2y += uy + l
-				ux += 0.5 * cos(cm + u2y*0.2 + t*0.1)
-				uy += 0.5 * sin(sm + u2x - t*0.1)
-				k = cos(ux + uy) - sin(ux*0.7 - uy); ux -= k; uy -= k
-			}
-			idx = int(sqrt(ux*ux + uy*uy) * 5) % 12; if (idx < 0) idx = 0
-			px[y, x] = pal[idx]
-		}
-		e = "\033"; rs = e "[0m"; title = " WagonOS "
-		top = "╭─" e "[38;2;" acc "m" title e "[38;2;" box "m"
-		for (x = length(title) + 1; x < W; x++) top = top "─"
-		bot = "╰"; for (x = 0; x < W; x++) bot = bot "─"
-		out = (row != "" ? e "[" row ";1H" : "") e "[38;2;" box "m" top "╮" rs
-		for (y = 0; y < H; y += 2) {
-			out = out "\n" (row != "" ? e "[" (row + 1 + y/2) ";1H" : "")
-			line = e "[38;2;" box "m│"; cur = ""
-			for (x = 0; x < W; x++) {
-				want = "38;2;" px[y, x] ";48;2;" px[y+1, x]
-				if (want != cur) { line = line e "[" want "m"; cur = want }
-				line = line "▀"
-			}
-			out = out line rs e "[38;2;" box "m│" rs
-		}
-		out = out "\n" (row != "" ? e "[" (row + H/2 + 1) ";1H" : "") e "[38;2;" box "m" bot "╯" rs
-		printf "%s", out
-	}'
-}
+# ------------------------------------------------------------------ effects
+# The effects run in one long-lived awk process (wagonfetch.awk): it keeps each effect's
+# state and answers "F [row]" with the next frame, ended by \036.
+ENGINE="${WAGONFETCH_AWK:-/usr/share/wagonos/wagonfetch.awk}"
+SEED=$(( RANDOM * 32768 + RANDOM ))
+fx_args() { printf '%s\n' -v "mode=$mode" -v "W=$W" -v "H=$H" -v "acc=$ACC" -v "box=$BOX" -v "seed=$SEED"; }
 
 # ------------------------------------------------------------------ main
 if [[ "${1:-}" == "--static" ]]; then
@@ -177,29 +90,24 @@ if [[ "${1:-}" == "--static" ]]; then
 	exit 0
 fi
 
-mode=colormix
-case "${1:-}" in colormix|life) mode="$1"; shift ;; esac
+# Effect: the one you ask for, else the one that matches your live wallpaper.
+wallpaper="xcolormix"
+wpfile="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/wallpaper"
+[[ -r "$wpfile" ]] && wallpaper="$(<"$wpfile")"
+case "$wallpaper" in
+	xgameoflife) mode=life ;;  xmatrix) mode=matrix ;;  doomfire) mode=doom ;;
+	xstarfield) mode=stars ;;  xrain) mode=rain ;;      xfireflies) mode=fireflies ;;
+	xblackhole) mode=blackhole ;;  *) mode=colormix ;;
+esac
+case "${1:-}" in colormix|life|matrix|doom|stars|rain|fireflies|blackhole) mode="$1"; shift ;; esac
 
-if [[ ! -t 1 || ! -t 0 || "${TERM:-dumb}" == dumb ]] || (( $(tput cols 2>/dev/null || echo 80) < 70 )); then
+if [[ ! -t 1 || ! -t 0 || "${TERM:-dumb}" == dumb || ! -r "$ENGINE" ]] || (( $(tput cols 2>/dev/null || echo 80) < 70 )); then
 	exec fastfetch "$@"
 fi
 
-frame_no=0
-FRAME=""
-draw() {   # draw [ROW] -> next frame into $FRAME (state stays in this shell, not a subshell)
-	if [[ "$mode" == colormix ]]; then
-		FRAME="$(cm_render "$frame_no" "${1:-}")"
-	else
-		life_step
-		(( ALIVE < 25 )) && life_seed
-		FRAME="$(render "${1:-}")"
-	fi
-	frame_no=$(( frame_no + 1 ))
-}
-life_seed
-for (( g = 0; g < 8; g++ )); do life_step; done          # settle the random start a little
+mapfile -t FXARGS < <(fx_args)
 logo="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/wagonfetch.XXXXXX")" || exec fastfetch "$@"
-draw; printf '%s' "$FRAME" > "$logo"
+awk "${FXARGS[@]}" -v once=1 -f "$ENGINE" > "$logo"
 out="$(fastfetch --pipe false --logo-type file-raw --logo "$logo" --logo-width "$BOXW" \
 	--logo-height "$BOXH" --color-keys "38;2;$ACC" --color-title "38;2;$ACC" "$@")"
 rc=$?
@@ -210,6 +118,11 @@ printf '%s\n' "$out"
 lines=$(printf '%s\n' "$out" | wc -l)
 rows=$(tput lines 2>/dev/null || echo 24)
 (( lines + 4 <= rows )) || exit 0                      # taller than the window: no animation
+
+next_frame() {   # next_frame [ROW] -> $FRAME, from the engine coprocess
+	printf 'F %s\n' "${1:-}" >&"${FX[1]}"
+	IFS= read -r -d $'\036' FRAME <&"${FX[0]}"
+}
 
 if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
 	# ---- background mode: keep animating while you type (zsh hooks stop it) ----
@@ -225,13 +138,15 @@ if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
 	pidfile="$XDG_RUNTIME_DIR/wagonfetch-$shell_pid.pid"
 	(
 		exec < /dev/null
-		trap 'exit 0' TERM INT HUP
+		coproc FX { exec awk "${FXARGS[@]}" -f "$ENGINE"; }
+		trap 'kill "$FX_PID" 2>/dev/null; exit 0' TERM INT HUP
 		start=$SECONDS
 		while kill -0 "$shell_pid" 2>/dev/null && (( SECONDS - start < MAX_SECONDS )); do
-			draw "$logo_row"
-			printf '\e7%s\e8' "$FRAME" 2>/dev/null || exit 0
+			next_frame "$logo_row" || break
+			printf '\e7%s\e8' "$FRAME" 2>/dev/null || break
 			sleep 0.12
 		done
+		kill "$FX_PID" 2>/dev/null
 		rm -f "$pidfile"
 	) &
 	printf '%s\n' "$!" > "$pidfile"
@@ -242,12 +157,13 @@ fi
 
 # ---- foreground mode (no zsh hooks): animate until a key is pressed ----
 UP=$(( lines - 1 )) DOWN=$(( lines - BOXH ))
+coproc FX { exec awk "${FXARGS[@]}" -f "$ENGINE"; }
 printf '\e[?25l'
-trap 'printf "\e[?25h"' EXIT
+trap 'printf "\e[?25h"; kill "$FX_PID" 2>/dev/null' EXIT
 trap 'exit 0' INT TERM
 while :; do
-	printf '\e[%dA\r' "$UP"
-	draw; printf '%s' "$FRAME"
+	next_frame || break
+	printf '\e[%dA\r%s' "$UP" "$FRAME"
 	if (( DOWN > 0 )); then printf '\e[%dB' "$DOWN"; fi
 	printf '\r'
 	if read -rsn1 -t 0.12 _; then break; fi

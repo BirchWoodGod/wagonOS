@@ -10,7 +10,7 @@ wp=xcolormix
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/wallpaper"
 [ -r "$conf" ] && wp=$(cat "$conf")
 case "$wp" in
-	doomfire|xmatrix|xcolormix|xgameoflife|xblackhole|xstarfield|xplasma|xrain|xfireflies)
+	doomfire|xmatrix|xcolormix|xgameoflife|xblackhole|xstarfield|xrain|xfireflies)
 		if command -v "$wp" >/dev/null 2>&1 && ! pgrep -u "$uid" -x "$wp" >/dev/null 2>&1; then
 			"$wp" >/dev/null 2>&1 &
 		fi ;;
