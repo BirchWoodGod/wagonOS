@@ -1,9 +1,9 @@
 # WagonOS optional bundles: each is a small package that only pulls in a set of apps.
 # The installer offers them as yes/no choices; install or remove one with pacman anytime.
 pkgbase=wagonos-bundles
-pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat)
+pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-handheld)
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 arch=('any')
 license=('MIT')
 
@@ -20,6 +20,10 @@ package_wagonos-dev() {
   pkgdesc="WagonOS Developer: build tools, GitHub CLI, Node.js, virtual machines"
   depends=('base-devel' 'clang' 'lld' 'vulkan-headers' 'cmake' 'meson' 'ninja'
            'github-cli' 'nodejs' 'virt-manager' 'qemu-desktop')
+}
+package_wagonos-handheld() {
+  pkgdesc="WagonOS Handheld: controller support (InputPlumber), power control, tilt sensor, Steam gaming mode"
+  depends=('wagonos-gaming' 'inputplumber' 'ryzenadj' 'iio-sensor-proxy' 'gamescope')
 }
 package_wagonos-chat() {
   pkgdesc="WagonOS Chat: Discord"

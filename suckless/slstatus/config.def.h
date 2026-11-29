@@ -71,8 +71,7 @@ static const struct arg args[] = {
 	{ run_command,    "\001%s   ",    "wagon-status music" },
 	{ run_command,    "\002%s   ",    "wagon-status bt" },
 	{ run_command,    "\003%s   ",    "wagon-status vol" },
-	{ netspeed_rx,    "\004↓%s ",     "wlp15s0" },
-	{ netspeed_tx,    "↑%s   ",       "wlp15s0" },
+	{ run_command,    "\004%s   ",    "wagon-status net" },   /* whichever connection is in use */
 	{ cpu_perc,       "\005CPU %s%%   ",  NULL },
 	{ ram_perc,       "RAM %s%%   ",  NULL },
 	{ datetime,       "%s",           "%a %b %d  %I:%M %p" },

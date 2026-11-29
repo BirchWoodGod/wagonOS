@@ -27,8 +27,27 @@ s.sendall((sys.argv[2] + "\n").encode()); time.sleep(0.6); s.close()
 PY
 }
 shot() { monitor "screendump $VM/$1.ppm"; sleep 1; magick "$VM/$1.ppm" "$VM/$1.png" && rm -f "$VM/$1.ppm"; echo "screenshot: $VM/$1.png"; }
-keys() { local k; for k in "$@"; do monitor "sendkey $k"; done; }
-type_text() { local c t="$1"; for (( i = 0; i < ${#t}; i++ )); do c="${t:i:1}"; case "$c" in [a-z0-9]) keys "$c" ;; -) keys minus ;; _) keys shift-minus ;; *) ;; esac; done; }
+keys() {   # all keys over one monitor connection, ~25 per second
+	python3 -I - "$mon" "$@" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(0.2); s.recv(65536)
+for k in sys.argv[2:]:
+    s.sendall(("sendkey %s\n" % k).encode()); time.sleep(0.04)
+time.sleep(0.3); s.close()
+PY
+}
+type_text() {
+	local c t="$1" i k=()
+	for (( i = 0; i < ${#t}; i++ )); do
+		c="${t:i:1}"
+		case "$c" in
+			[a-z0-9]) k+=("$c") ;; [A-Z]) k+=("shift-${c,,}") ;; ' ') k+=(spc) ;; -) k+=(minus) ;; _) k+=(shift-minus) ;;
+			.) k+=(dot) ;; /) k+=(slash) ;; \;) k+=(semicolon) ;; '|') k+=(shift-backslash) ;; '>') k+=(shift-dot) ;;
+			'&') k+=(shift-7) ;; =) k+=(equal) ;; '*') k+=(shift-8) ;; ':') k+=(shift-semicolon) ;; *) ;;
+		esac
+	done
+	keys "${k[@]}"
+}
 
 case "$action" in
 install)
@@ -50,9 +69,15 @@ boot)
 	"${qemu_base[@]}" -boot c &
 	pid=$!
 	sleep 45; shot "boot-$mode-ly"
-	type_text wagon; keys ret; sleep 1; type_text wagontest; keys ret
+	# Ly starts in the login field on the very first boot, and in the password field once it
+	# remembers the user. Clear both by typing the user name only when the login is empty.
+	if [[ ! -f "$VM/ly-remembers-$mode" ]]; then type_text wagon; sleep 1; keys down; sleep 1; fi
+	type_text wagontest; sleep 1; keys ret
+	touch "$VM/ly-remembers-$mode"
 	sleep 20; shot "boot-$mode-desktop"
+	keys meta_l-p; sleep 3; shot "boot-$mode-launcher"; keys esc; sleep 1
 	keys meta_l-shift-ret; sleep 6; shot "boot-$mode-terminal"
+	if [[ -n "${VM_CMD:-}" ]]; then type_text "$VM_CMD"; keys ret; sleep "${VM_WAIT:-4}"; shot "boot-$mode-cmd"; fi
 	monitor quit; wait "$pid" 2>/dev/null || true
 	;;
 esac

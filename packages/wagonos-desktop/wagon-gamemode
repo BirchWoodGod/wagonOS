@@ -1,0 +1,10 @@
+#!/bin/sh
+# wagon-gamemode - the "WagonOS (Steam gaming mode)" login session: Steam's Big Picture
+# (the Steam Deck interface) inside gamescope, full screen. Leave it with Steam's
+# Power menu -> Exit to desktop / Switch to desktop, or log out.
+wagon-rotate
+# the current screen size (after rotation), e.g. "1920 x 1080"
+size="$(xrandr 2>/dev/null | sed -n 's/.*current \([0-9]*\) x \([0-9]*\).*/\1x\2/p' | head -n1)"
+w="${size%x*}"; h="${size#*x}"
+[ -n "$w" ] && [ -n "$h" ] || { w=1920; h=1080; }
+exec gamescope -f -e -W "$w" -H "$h" -- steam -gamepadui

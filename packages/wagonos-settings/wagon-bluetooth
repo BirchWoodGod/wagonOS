@@ -10,11 +10,15 @@ menu() {
 	fi
 }
 tell() { command -v notify-send >/dev/null 2>&1 && notify-send -t 3000 "Bluetooth" "$1" 2>/dev/null; }
-bt()   { bluetoothctl "$@" 2>/dev/null; }
+bt()   { timeout 15 bluetoothctl "$@" 2>/dev/null; }
 # make the bar show the new state right away
 trap 'rm -f "${XDG_RUNTIME_DIR:-/tmp}/wagon-status-bt"; pkill -USR1 -x slstatus 2>/dev/null' EXIT
 
-if ! bt show | grep -q "Powered: yes"; then
+if ! compgen -G "/sys/class/bluetooth/hci*" >/dev/null; then
+	printf '%s\n' "OK" | menu -p "This computer has no Bluetooth adapter" >/dev/null
+	exit 0
+fi
+if ! timeout 3 bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
 	choice="$(printf '%s\n' "Turn Bluetooth on" | menu -p "Bluetooth is off")" || exit 0
 	[[ "$choice" == "Turn Bluetooth on" ]] && bt power on >/dev/null
 	exit 0

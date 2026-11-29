@@ -1,8 +1,8 @@
 #!/bin/bash
-# wagon-status music|bt|vol - one short line for the dwm bar (called by slstatus every second).
+# wagon-status music|bt|vol|net - one short line for the dwm bar (called by slstatus every second).
 case "${1:-}" in
 	vol)
-		line="$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || { echo "󰝟 --"; exit 0; }
+		line="$(timeout 2 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || { echo "󰝟 --"; exit 0; }
 		vol="$(awk '{printf "%d", $2 * 100 + 0.5}' <<< "$line")"
 		if [[ "$line" == *MUTED* ]]; then echo "󰝟 muted"; else echo " $vol%"; fi
 		;;
@@ -11,10 +11,13 @@ case "${1:-}" in
 		if [[ -r "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) < 5 )); then
 			cat "$cache"; exit 0
 		fi
-		if ! bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
+		# no adapter at all (desktops, VMs): bluetoothctl would wait forever for one
+		if ! compgen -G "/sys/class/bluetooth/hci*" >/dev/null; then
+			out="󰂲"
+		elif ! timeout 2 bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
 			out="󰂲 off"
 		else
-			names="$(bluetoothctl devices Connected 2>/dev/null | cut -d' ' -f3-)"
+			names="$(timeout 2 bluetoothctl devices Connected 2>/dev/null | cut -d' ' -f3-)"
 			if [[ -n "$names" ]]; then
 				count=$(wc -l <<< "$names") first="$(head -n1 <<< "$names")"
 				out=" ${first:0:22}"
@@ -26,8 +29,8 @@ case "${1:-}" in
 		printf '%s\n' "$out" | tee "$cache"
 		;;
 	music)
-		state="$(playerctl status 2>/dev/null)" || { echo "󰎈"; exit 0; }
-		meta="$(playerctl metadata --format '{{artist}} - {{title}}' 2>/dev/null)"
+		state="$(timeout 2 playerctl status 2>/dev/null)" || { echo "󰎈"; exit 0; }
+		meta="$(timeout 2 playerctl metadata --format '{{artist}} - {{title}}' 2>/dev/null)"
 		meta="${meta# - }"; [[ "$meta" == " - " || "$meta" == "-" ]] && meta=""
 		(( ${#meta} > 32 )) && meta="${meta:0:31}…"
 		case "$state" in
@@ -36,5 +39,22 @@ case "${1:-}" in
 			*)       echo "󰎈" ;;
 		esac
 		;;
-	*) echo "usage: wagon-status music|bt|vol" >&2; exit 2 ;;
+	net)  # speed of whichever connection is in use (Wi-Fi or cable), from the last call
+		dev="$(ip route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); exit}}')"
+		[[ -n "$dev" && -r "/sys/class/net/$dev/statistics/rx_bytes" ]] || { echo "↓- ↑-"; exit 0; }
+		rx=$(<"/sys/class/net/$dev/statistics/rx_bytes") tx=$(<"/sys/class/net/$dev/statistics/tx_bytes")
+		now=$(date +%s%N)
+		cache="${XDG_RUNTIME_DIR:-/tmp}/wagon-status-net"
+		read -r pdev pnow prx ptx 2>/dev/null < "$cache" || true
+		printf '%s %s %s %s\n' "$dev" "$now" "$rx" "$tx" > "$cache"
+		human() { awk -v b="$1" 'BEGIN { split("B K M G", u, " "); i = 1; while (b >= 1024 && i < 4) { b /= 1024; i++ } printf (b < 10 && i > 1) ? "%.1f%s" : "%d%s", b, u[i] }'; }
+		if [[ "${pdev:-}" == "$dev" && -n "${pnow:-}" ]] && (( now > pnow )); then
+			dt=$(( (now - pnow) / 1000000 ))                          # ms
+			(( dt > 0 )) || dt=1
+			echo "↓$(human $(( (rx - prx) * 1000 / dt ))) ↑$(human $(( (tx - ptx) * 1000 / dt )))"
+		else
+			echo "↓0B ↑0B"
+		fi
+		;;
+	*) echo "usage: wagon-status music|bt|vol|net" >&2; exit 2 ;;
 esac

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=WagonOS (Steam gaming mode)
+Comment=Steam Big Picture in gamescope, for handhelds and the couch
+Exec=/bin/sh -l -c "wagon-gamemode"
+Type=Application

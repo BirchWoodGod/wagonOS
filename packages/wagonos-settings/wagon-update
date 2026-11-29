@@ -3,7 +3,7 @@
 # packages nothing needs anymore. pacman lists them and asks before removing anything.
 wagon update      # the repos, then your AUR apps
 # Bundles you have installed are wanted, even if nothing else needs them.
-mapfile -t bundles < <(pacman -Qq wagonos-gaming wagonos-creator wagonos-dev wagonos-chat 2>/dev/null)
+mapfile -t bundles < <(pacman -Qq wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-handheld 2>/dev/null)
 if (( ${#bundles[@]} )); then sudo pacman -D --asexplicit "${bundles[@]}" >/dev/null; fi
 mapfile -t orphans < <(pacman -Qdtq 2>/dev/null)
 if (( ${#orphans[@]} )); then

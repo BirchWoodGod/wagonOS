@@ -1,16 +1,18 @@
 # WagonOS desktop: dwm, st and slstatus (built from ~/claude-workspace/wagonos/suckless)
 pkgname=wagonos-desktop
 pkgver=1.0.0
-pkgrel=7
-pkgdesc="WagonOS dwm, st (with transparency) and status bar (clickable items, appearance settings, reload in place)"
+pkgrel=10
+pkgdesc="WagonOS dwm, st, status bar, slock (blurred lock screen) and live wallpapers"
 arch=('x86_64')
 license=('MIT')
-depends=('libx11' 'libxft' 'libxinerama' 'fontconfig' 'freetype2' 'xorg-xprop' 'ncurses')
-conflicts=('dwm' 'st' 'slstatus')
+depends=('libx11' 'libxft' 'libxinerama' 'libxext' 'libxrandr' 'imlib2' 'fontconfig' 'freetype2'
+         'xorg-xprop' 'xorg-xrandr' 'xorg-xinput' 'ncurses' 'dmenu')
+conflicts=('dwm' 'st' 'slstatus' 'slock')
 install=wagonos-desktop.install
 # dwm/st/slstatus are copied in by ../../build-repo.sh from the suckless folders
-source=('dwm' 'st' 'slstatus' 'wagon-bar' 'wagonos.desktop')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+source=('dwm' 'st' 'slstatus' 'wagon-bar' 'wagonos.desktop' 'wagon-rotate' 'wagon-gamemode' 'wagonsteam.desktop'
+        'slock' 'doomfire' 'xmatrix' 'xcolormix' 'xgameoflife' 'xblackhole' 'xstarfield' 'xrain' 'xfireflies' 'xblackhole-ATTRIBUTION')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 "${srcdir}/dwm"       "${pkgdir}/usr/bin/dwm"
@@ -18,4 +20,11 @@ package() {
   install -Dm755 "${srcdir}/slstatus"  "${pkgdir}/usr/bin/slstatus"
   install -Dm755 "${srcdir}/wagon-bar" "${pkgdir}/usr/bin/wagon-bar"
   install -Dm644 "${srcdir}/wagonos.desktop" "${pkgdir}/usr/share/xsessions/wagonos.desktop"
+  install -Dm644 "${srcdir}/wagonsteam.desktop" "${pkgdir}/usr/share/xsessions/wagonsteam.desktop"
+  install -Dm755 "${srcdir}/wagon-rotate" "${pkgdir}/usr/bin/wagon-rotate"
+  install -Dm755 "${srcdir}/wagon-gamemode" "${pkgdir}/usr/bin/wagon-gamemode"
+  install -Dm4755 "${srcdir}/slock" "${pkgdir}/usr/bin/slock"     # setuid: it checks your password
+  local w
+  for w in doomfire xmatrix xcolormix xgameoflife xblackhole xstarfield xrain xfireflies; do install -Dm755 "${srcdir}/$w" "${pkgdir}/usr/bin/$w"; done
+  install -Dm644 "${srcdir}/xblackhole-ATTRIBUTION" "${pkgdir}/usr/share/licenses/${pkgname}/xblackhole-ATTRIBUTION"
 }

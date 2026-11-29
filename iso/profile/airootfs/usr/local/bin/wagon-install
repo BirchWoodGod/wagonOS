@@ -132,14 +132,19 @@ done
 if (( AUTO )); then
 	read -r -a bundles <<< "${A[BUNDLES]:-}"
 else
-	sel="$(D --title "Bundles" --separate-output --checklist "Extras to install (space to toggle). You can add or remove them later with pacman." 15 76 4 \
+	# handhelds (AYANEO, GPD, Steam Deck, ROG Ally, Legion Go, ...) get the Handheld bundle pre-checked
+	vendor="$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | tr '\n' ' ')"
+	handheld=off
+	[[ "$vendor" =~ (AYANEO|AYA\ NEO|AYN|GPD|ONE-NETBOOK|ONEXPLAYER|Valve|Jupiter|Galileo|ROG\ Ally|RC71L|RC72L|Legion\ Go|83E1) ]] && handheld=on
+	sel="$(D --title "Bundles" --separate-output --checklist "Extras to install (space to toggle). You can add or remove them later with pacman." 16 78 5 \
 		wagonos-gaming  "Gaming: Steam, Lutris, Wine, Prism Launcher, MangoHud" on \
+		wagonos-handheld "Handheld: controller, power, tilt, Steam gaming mode" "$handheld" \
 		wagonos-creator "Creator: OBS Studio, GIMP, Shotcut, Audacity" off \
 		wagonos-dev     "Developer: build tools, GitHub CLI, Node.js, VMs" off \
 		wagonos-chat    "Chat: Discord" off)" || exit 0
 	mapfile -t bundles <<< "$sel"
 fi
-for b in "${bundles[@]}"; do [[ -z "$b" || "$b" =~ ^wagonos-(gaming|creator|dev|chat)$ ]] || die "unknown bundle $b"; done
+for b in "${bundles[@]}"; do [[ -z "$b" || "$b" =~ ^wagonos-(gaming|creator|dev|chat|handheld)$ ]] || die "unknown bundle $b"; done
 
 uefi=0; [[ -d /sys/firmware/efi ]] && uefi=1
 if (( ! AUTO )); then
@@ -210,6 +215,7 @@ mhwd -a pci free 0300 || true
 mkinitcpio -P
 systemctl enable NetworkManager bluetooth systemd-timesyncd ly@tty2
 systemctl disable getty@tty2 || true
+if pacman -Qq inputplumber >/dev/null 2>&1; then systemctl enable inputplumber; fi
 SETUP
 	WAGON_PW="$password" run arch-chroot "$MNT" bash /root/wagon-setup.sh   # password only via the environment
 	rm -f "$MNT/root/wagon-setup.sh"

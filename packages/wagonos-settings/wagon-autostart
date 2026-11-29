@@ -3,6 +3,9 @@
 # Starts each helper only if it isn't already running, so it is safe to run twice.
 uid=$(id -u)
 
+# Sideways-mounted screens (handhelds) the right way up, before anything else draws
+command -v wagon-rotate >/dev/null 2>&1 && wagon-rotate
+
 running() { pgrep -u "$uid" -f "$1" >/dev/null 2>&1; }
 
 # Live wallpaper: the one picked in WagonOS Settings (default xcolormix, or "none")
