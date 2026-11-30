@@ -1,7 +1,7 @@
 # WagonOS desktop: dwm, st and slstatus (built from ~/claude-workspace/wagonos/suckless)
 pkgname=wagonos-desktop
 pkgver=1.0.0
-pkgrel=14
+pkgrel=15
 pkgdesc="WagonOS dwm, st, status bar, slock (blurred lock screen) and live wallpapers"
 arch=('x86_64')
 license=('MIT')
@@ -11,13 +11,14 @@ conflicts=('dwm' 'st' 'slstatus' 'slock')
 install=wagonos-desktop.install
 # dwm/st/slstatus are copied in by ../../build-repo.sh from the suckless folders
 source=('dwm' 'st' 'slstatus' 'wagon-bar' 'wagonos.desktop' 'wagon-rotate' 'wagon-gamemode' 'wagonsteam.desktop'
-        'slock' 'doomfire' 'xmatrix' 'xcolormix' 'xgameoflife' 'xblackhole' 'xstarfield' 'xrain' 'xfireflies' 'xblackhole-ATTRIBUTION')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'slock' 'doomfire' 'xmatrix' 'xcolormix' 'xgameoflife' 'xblackhole' 'xstarfield' 'xrain' 'xfireflies' 'xblackhole-ATTRIBUTION' 'dmenu')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 "${srcdir}/dwm"       "${pkgdir}/usr/bin/dwm"
   install -Dm755 "${srcdir}/st"        "${pkgdir}/usr/bin/st"
   install -Dm755 "${srcdir}/slstatus"  "${pkgdir}/usr/bin/slstatus"
+  install -Dm755 "${srcdir}/dmenu"     "${pkgdir}/usr/lib/wagonos/dmenu"   # dmenu with touch/mouse (WagonOS menus)
   install -Dm755 "${srcdir}/wagon-bar" "${pkgdir}/usr/bin/wagon-bar"
   install -Dm644 "${srcdir}/wagonos.desktop" "${pkgdir}/usr/share/xsessions/wagonos.desktop"
   install -Dm644 "${srcdir}/wagonsteam.desktop" "${pkgdir}/usr/share/xsessions/wagonsteam.desktop"

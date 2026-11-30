@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$HERE"
-for b in dwm st slstatus slock; do
+for b in dwm st slstatus slock dmenu; do
 	[[ -x "suckless/$b/$b" ]] || { echo "build suckless/$b first (make)" >&2; exit 1; }
 	install -m755 "suckless/$b/$b" "packages/wagonos-desktop/$b"
 done

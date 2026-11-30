@@ -15,4 +15,6 @@ for f in /etc/xdg/wagonos/appearance.conf "$conf"; do   # WagonOS defaults, then
 	done < "$f"
 done
 (( size > 8 )) && size=$(( size - 2 ))
-exec dmenu -fn "$family:size=$size" -nb "#222222" -nf "#bbbbbb" -sb "$accent" -sf "#eeeeee" "$@"
+# WagonOS's dmenu adds touch and mouse: tap an item, drag to scroll, wheel to move
+dmenu=dmenu; [[ -x /usr/lib/wagonos/dmenu ]] && dmenu=/usr/lib/wagonos/dmenu
+exec "$dmenu" -fn "$family:size=$size" -nb "#222222" -nf "#bbbbbb" -sb "$accent" -sf "#eeeeee" "$@"

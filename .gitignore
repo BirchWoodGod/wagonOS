@@ -14,6 +14,9 @@ suckless/*/*.o
 suckless/dwm/dwm
 suckless/st/st
 suckless/slstatus/slstatus
+suckless/dmenu/dmenu
+suckless/dmenu/stest
+packages/wagonos-desktop/dmenu
 suckless/slstatus/components/*.o
 # backups made while patching
 *.orig-wagon
