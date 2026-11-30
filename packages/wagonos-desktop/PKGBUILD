@@ -1,4 +1,4 @@
-# WagonOS desktop: dwm, st and slstatus (built from ~/claude-workspace/wagonos/suckless)
+# WagonOS desktop: dwm, st, slstatus, slock, dmenu and live wallpapers (built from ../../suckless by build-repo.sh)
 pkgname=wagonos-desktop
 pkgver=1.0.0
 pkgrel=15

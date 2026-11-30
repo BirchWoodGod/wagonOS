@@ -1,7 +1,8 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=26
+pkgrel=27
+install=wagonos-settings.install
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
 license=('MIT')
@@ -58,8 +59,10 @@ package() {
   install -Dm644 "${srcdir}/appearance-defaults.conf" "${pkgdir}/etc/xdg/wagonos/appearance.conf"
   install -Dm755 "${srcdir}/wagon-installed"   "${pkgdir}/usr/bin/wagon-installed"
   install -Dm644 "${srcdir}/wagonfetch.awk"    "${pkgdir}/usr/share/wagonos/wagonfetch.awk"
-  install -Dm755 "${srcdir}/skel-xinitrc"      "${pkgdir}/etc/skel/.xinitrc"
-  install -Dm644 "${srcdir}/skel-zshrc"        "${pkgdir}/etc/skel/.zshrc"
+  # new-user defaults: copied into /etc/skel by the .install script only if nothing is there,
+  # so WagonOS installs alongside manjaro-zsh-config / manjaro-*-settings (which own them)
+  install -Dm755 "${srcdir}/skel-xinitrc"      "${pkgdir}/usr/share/wagonos/skel/.xinitrc"
+  install -Dm644 "${srcdir}/skel-zshrc"        "${pkgdir}/usr/share/wagonos/skel/.zshrc"
   install -Dm755 "${srcdir}/wagon"             "${pkgdir}/usr/bin/wagon"
   install -Dm755 "${srcdir}/ly-set"            "${pkgdir}/usr/lib/wagonos/ly-set"
   install -Dm644 "${srcdir}/org.wagonos.ly-set.policy" "${pkgdir}/usr/share/polkit-1/actions/org.wagonos.ly-set.policy"
