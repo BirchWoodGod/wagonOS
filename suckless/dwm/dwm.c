@@ -2577,7 +2577,7 @@ zoom(const Arg *arg)
 
 /* WagonOS: appearance from ~/.config/wagonos/appearance.conf (X resource format):
  *   wagon.accent: #6c71c4   wagon.font: monospace   wagon.barsize: 12
- *   wagon.borderpx: 1       wagon.topbar: 1
+ *   wagon.borderpx: 1       wagon.topbar: 1         wagon.mode: dark|light
  * Anything missing or invalid keeps the compiled-in default. */
 static int
 validfont(const char *s)
@@ -2656,6 +2656,12 @@ loadwagonconfig(void)
 		borderpx = (unsigned int)n;
 	if (getint(db, "wagon.topbar", 0, 1, &n))
 		topbar = n;
+	if (XrmGetResource(db, "wagon.mode", "wagon.mode", &type, &v) && v.addr && !strcmp(v.addr, "light")) {
+		strcpy(col_gray1, "#eeeeee");
+		strcpy(col_gray2, "#bbbbbb");
+		strcpy(col_gray3, "#333333");
+		strcpy(col_gray4, "#ffffff");
+	}
 	XrmDestroyDatabase(db);
 }
 

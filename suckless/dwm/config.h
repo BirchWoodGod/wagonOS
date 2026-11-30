@@ -16,10 +16,11 @@ static int topbar             = 1;     /* 0 means bottom bar (WagonOS: wagon.top
 static char barfont[64]             = "monospace:size=12";
 static const char *fonts[]          = { barfont };
 static char dmenufont[64]           = "monospace:size=10";
-static const char col_gray1[]       = "#222222";
-static const char col_gray2[]       = "#444444";
-static const char col_gray3[]       = "#bbbbbb";
-static const char col_gray4[]       = "#eeeeee";
+/* WagonOS: wagon.mode (dark|light) swaps these for the light set in dwm.c */
+static char col_gray1[8]            = "#222222"; /* bar background */
+static char col_gray2[8]            = "#444444"; /* unfocused window border */
+static char col_gray3[8]            = "#bbbbbb"; /* bar text */
+static char col_gray4[8]            = "#eeeeee"; /* text on the accent colour */
 static char col_accent[8]           = "#6c71c4"; /* WagonOS: wagon.accent */
 static const char *colors[][3]      = {
 	/*               fg         bg         border   */
