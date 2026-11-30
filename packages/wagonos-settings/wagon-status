@@ -67,7 +67,7 @@ case "${1:-}" in
 			if [[ "$st" == Charging ]]; then echo "$icon BAT $cap% charging   "; else echo "$icon BAT $cap%   "; fi
 			exit 0
 		done
-		echo ""
+		echo " "          # (a blank: slstatus shows "n/a" for an empty line)
 		;;
 	*) echo "usage: wagon-status music|bt|vol|net|bat" >&2; exit 2 ;;
 esac

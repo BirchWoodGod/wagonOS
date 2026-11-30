@@ -2,6 +2,8 @@
 # Test the WagonOS ISO in a virtual machine (no root; uses KVM).
 #   ./iso/test-vm.sh install [uefi|bios]   hands-free install onto build/vm/disk-<mode>.qcow2
 #   ./iso/test-vm.sh boot    [uefi|bios]   boot the installed disk, log in, take screenshots
+#   ./iso/test-vm.sh showcase                README screenshots at 1920x1080: boots a throwaway copy
+#                                            of the installed UEFI disk, updates it from GitHub first
 # shellcheck disable=SC2054  # qemu options contain commas on purpose
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -110,6 +112,41 @@ boot)
 	keys meta_l-p; sleep 3; shot "boot-$mode-launcher"; keys esc; sleep 1
 	keys meta_l-shift-ret; sleep 6; shot "boot-$mode-terminal"
 	if [[ -n "${VM_CMD:-}" ]]; then type_text "$VM_CMD"; keys ret; sleep "${VM_WAIT:-4}"; shot "boot-$mode-cmd"; fi
+	monitor quit; wait "$pid" 2>/dev/null || true
+	;;
+showcase)   # README screenshots (docs/screenshots/), on a throwaway overlay of disk-uefi
+	[[ -f "$VM/disk-uefi.qcow2" ]] || { echo "install first: $0 install uefi"; exit 1; }
+	disk="$VM/disk-showcase.qcow2"; rm -f "$disk"
+	qemu-img create -q -f qcow2 -b "$VM/disk-uefi.qcow2" -F qcow2 "$disk"
+	cp "$VM/vars-uefi.fd" "$VM/vars-showcase.fd"
+	mode=showcase
+	fw=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd
+	    -drive if=pflash,format=raw,file="$VM/vars-showcase.fd")
+	mon="$VM/mon-showcase.sock"
+	qemu-system-x86_64 -enable-kvm -cpu host -machine q35 -m 6144 -smp 4 "${fw[@]}" \
+		-drive file="$disk",if=virtio,format=qcow2 -nic user,model=virtio-net-pci \
+		-device virtio-vga,xres=1920,yres=1080 -display none \
+		-monitor unix:"$mon",server,nowait -serial file:"$VM/serial-showcase.log" -boot c &
+	pid=$!
+	sleep 45
+	if [[ ! -f "$VM/ly-remembers-uefi" ]]; then type_text wagon; sleep 1; keys down; sleep 1; fi
+	type_text wagontest; sleep 1; keys ret; sleep 20
+	# bring it up to date (the WagonOS packages from the GitHub release), then log in afresh
+	keys meta_l-shift-ret; sleep 5
+	type_text "sudo pacman -Syu --noconfirm"; keys ret; sleep 4; type_text wagontest; keys ret
+	sleep "${VM_UPDATE_WAIT:-240}"; shot showcase-update
+	type_text "exit"; keys ret; sleep 2
+	keys meta_l-shift-q; sleep 8; shot showcase-01-login
+	type_text wagontest; sleep 1; keys ret; sleep 25
+	shot showcase-02-desktop
+	keys meta_l-shift-ret; sleep 6; shot showcase-03-terminal
+	keys meta_l-shift-ret; sleep 4; type_text "htop"; keys ret; sleep 4; shot showcase-04-tiled
+	keys q; sleep 1; keys meta_l-shift-c; sleep 1; keys meta_l-shift-c; sleep 2
+	keys meta_l-p; sleep 3; shot showcase-05-launcher; keys esc; sleep 1
+	keys meta_l-s; sleep 3; shot showcase-06-settings
+	keys ret; sleep 3; shot showcase-07-appearance; keys esc; sleep 1
+	keys meta_l-slash; sleep 3; shot showcase-08-shortcuts; keys esc; sleep 1
+	keys meta_l-e; sleep 6; shot showcase-09-files; keys meta_l-shift-c; sleep 1
 	monitor quit; wait "$pid" 2>/dev/null || true
 	;;
 esac

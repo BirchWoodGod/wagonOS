@@ -129,7 +129,9 @@ if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
 	printf '\n\n\n\e[3A'                                  # make room for the prompt now, so it won't scroll
 	pos=""
 	printf '\e[6n' > /dev/tty                             # terminal answers ESC[row;colR
-	IFS= read -rs -d R -t 1 pos < /dev/tty || true
+	# (3 s: right after login the terminal can be slow to answer, and an answer that comes
+	# after we stop waiting would be typed onto the prompt)
+	IFS= read -rs -d R -t 3 pos < /dev/tty || true
 	cur_row="${pos#*[}"; cur_row="${cur_row%%;*}"
 	[[ "$cur_row" =~ ^[0-9]+$ ]] || exit 0
 	logo_row=$(( cur_row - lines + 1 ))                   # fastfetch puts the logo 1 line down
