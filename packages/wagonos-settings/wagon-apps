@@ -1,0 +1,28 @@
+#!/bin/bash
+# wagon-apps - your Applications folder (~/Applications). Every AppImage you put there
+# shows up in the app launcher (Super+P), like an installed app. Remove the file and it
+# disappears again. Called by the launcher and at login; safe to run any time.
+set -uo pipefail
+dir="$HOME/Applications"
+out="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$dir" "$out"
+declare -A want=()
+shopt -s nullglob nocaseglob
+for f in "$dir"/*.appimage; do
+	[[ -f "$f" ]] || continue
+	[[ -x "$f" ]] || chmod u+x "$f" 2>/dev/null
+	base="${f##*/}"; base="${base%.*}"
+	# "Prism_Launcher-9.4-x86_64" -> "Prism Launcher"
+	name="$(sed -E 's/[-_ ]v?[0-9][0-9.]*.*$//; s/[-_](x86_64|amd64|linux|x64)$//I; s/_/ /g' <<< "$base")"
+	[[ -n "$name" ]] || name="$base"
+	id="wagon-appimage-$(tr -c 'A-Za-z0-9\n' '-' <<< "$base" | tr '[:upper:]' '[:lower:]')"
+	want["$id.desktop"]=1
+	desktop="$out/$id.desktop"
+	content="$(printf '[Desktop Entry]\nType=Application\nName=%s\nComment=AppImage in ~/Applications\nExec="%s" %%U\nTerminal=false\nCategories=Utility;\nX-WagonOS-AppImage=true\n' "$name" "$f")"
+	[[ -r "$desktop" && "$(<"$desktop")" == "$content" ]] || printf '%s\n' "$content" > "$desktop"
+done
+# launcher entries whose AppImage was removed (only the ones wagon-apps made)
+for d in "$out"/wagon-appimage-*.desktop; do
+	[[ -n "${want[${d##*/}]:-}" ]] || rm -f -- "$d"
+done
+exit 0
