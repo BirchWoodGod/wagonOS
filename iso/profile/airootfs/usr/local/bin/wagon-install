@@ -345,7 +345,10 @@ install_all() {
 	echo "$hostname" > "$MNT/etc/hostname"
 	printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s.localdomain %s\n' "$hostname" "$hostname" > "$MNT/etc/hosts"
 	echo '%wheel ALL=(ALL:ALL) ALL' > "$MNT/etc/sudoers.d/10-wheel"; chmod 440 "$MNT/etc/sudoers.d/10-wheel"
-	[[ -f "$MNT/etc/ly/config.ini" ]] && sed -i 's/^animation = .*/animation = colormix/' "$MNT/etc/ly/config.ini"
+	if [[ -f "$MNT/etc/ly/config.ini" ]]; then
+		sed -i 's/^animation = .*/animation = colormix/; s|^xinitrc = .*|xinitrc = null|' "$MNT/etc/ly/config.ini"
+		mkdir -p "$MNT/var/lib/wagonos" && : > "$MNT/var/lib/wagonos/ly-xinitrc-hidden"
+	fi
 	cat > "$MNT/root/wagon-setup.sh" <<SETUP
 set -e
 locale-gen

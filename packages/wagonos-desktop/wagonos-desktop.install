@@ -9,5 +9,13 @@ _wagon_reload() {
 	pkill -x slstatus 2>/dev/null   # wagon-bar starts the new one
 	return 0
 }
-post_install() { _wagon_reload; }
-post_upgrade() { _wagon_reload; }
+# Login screen: show only WagonOS, Steam gaming mode and Shell (hide Ly's "xinitrc" entry).
+# Done once, so turning it back on in /etc/ly/config.ini sticks.
+_wagon_ly() {
+	local conf=/etc/ly/config.ini mark=/var/lib/wagonos/ly-xinitrc-hidden
+	[[ -f "$conf" && ! -e "$mark" ]] || return 0
+	sed -i 's|^xinitrc = .*|xinitrc = null|' "$conf"
+	mkdir -p /var/lib/wagonos && : > "$mark"
+}
+post_install() { _wagon_ly; _wagon_reload; }
+post_upgrade() { _wagon_ly; _wagon_reload; }
