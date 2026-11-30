@@ -8,6 +8,9 @@ command -v wagon-rotate >/dev/null 2>&1 && wagon-rotate
 
 running() { pgrep -u "$uid" -f "$1" >/dev/null 2>&1; }
 
+# Downloads, Documents, Pictures, Music, Videos, ... (creates any that are missing)
+command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
+
 # Live wallpaper: the one picked in WagonOS Settings (default xcolormix, or "none")
 wp=xcolormix
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/wallpaper"

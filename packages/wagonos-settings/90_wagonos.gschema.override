@@ -1,0 +1,9 @@
+# WagonOS defaults: dark mode for every app. GTK 3/4 and libadwaita apps read these,
+# and Firefox, Discord, Steam and other Electron/Chromium apps get them through
+# xdg-desktop-portal-gtk. Qt apps follow GTK (QT_QPA_PLATFORMTHEME=gtk3).
+# Your own choice in WagonOS Settings (Super+S -> Appearance -> Dark or light) wins.
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'
+gtk-theme='Adwaita-dark'
+icon-theme='Win7-plasma5up-scalable-icontheme-blackysgate.de'
+cursor-theme='Adwaita'

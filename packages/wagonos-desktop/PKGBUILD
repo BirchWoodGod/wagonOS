@@ -1,7 +1,7 @@
 # WagonOS desktop: dwm, st and slstatus (built from ~/claude-workspace/wagonos/suckless)
 pkgname=wagonos-desktop
 pkgver=1.0.0
-pkgrel=11
+pkgrel=12
 pkgdesc="WagonOS dwm, st, status bar, slock (blurred lock screen) and live wallpapers"
 arch=('x86_64')
 license=('MIT')

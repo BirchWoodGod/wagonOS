@@ -1,14 +1,14 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=18
+pkgrel=19
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
 license=('MIT')
 depends=(
   # desktop
   'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xset' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
-  'picom' 'dunst' 'libnotify' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
+  'picom' 'dunst' 'libnotify' 'xdg-user-dirs' 'glib2' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
   'wagonos-win7-icons' 'ttf-modeseven' 'elementary-xfce-icon-theme' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
@@ -24,13 +24,13 @@ depends=(
   'pipewire' 'pipewire-pulse' 'wireplumber' 'pavucontrol' 'playerctl' 'libpulse'
   'bluez' 'bluez-utils'
 )
-source=('zshrc' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
+source=('zshrc' '90_wagonos.gschema.override' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
         'wagonfetch' 'wagonos-logo.txt' 'fastfetch.jsonc' 'journald-wagonos.conf'
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
         'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
@@ -64,6 +64,7 @@ package() {
   install -Dm644 "${srcdir}/wagonos-logo.txt"  "${pkgdir}/usr/share/wagonos/logo.txt"
   install -Dm644 "${srcdir}/fastfetch.jsonc"   "${pkgdir}/etc/xdg/fastfetch/config.jsonc"
   install -Dm644 "${srcdir}/journald-wagonos.conf" "${pkgdir}/etc/systemd/journald.conf.d/wagonos.conf"
+  install -Dm644 "${srcdir}/90_wagonos.gschema.override" "${pkgdir}/usr/share/glib-2.0/schemas/90_wagonos.gschema.override"
   install -Dm644 "${srcdir}/gtk-settings.ini"  "${pkgdir}/etc/gtk-3.0/settings.ini"
   install -Dm644 "${srcdir}/gtk-settings.ini"  "${pkgdir}/etc/gtk-4.0/settings.ini"
 }
