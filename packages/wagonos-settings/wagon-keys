@@ -34,6 +34,7 @@ Super+Shift+1..9         Move window to workspace 1-9
 Super+Ctrl+1..9          Also show workspace 1-9
 Super+0                  Show all workspaces
 Super+Tab                Back to the last workspace
+Super+Ctrl+Left / Right  Previous / next workspace
 MONITORS
 Super+, / Super+.        Focus previous / next monitor
 Super+Shift+, / .        Move window to previous / next monitor
@@ -64,7 +65,15 @@ Home+LB / Home+RB        Previous / next window
 Home+D-pad               Workspace 1 / 2 / 3 / 4 (up / right / down / left)
 Home+Start               This shortcut list
 Home+R3                  Mouse mode: right stick moves, RT clicks, LT right-clicks
+Home+Select              On-screen keyboard
 In a menu                D-pad moves, A picks, B closes
+TOUCH (touchscreens, Handheld bundle)
+Tap a text box           On-screen keyboard pops up (keyboard icon in the tray too)
+3 fingers left / right   Next / previous workspace
+3 fingers up             Open an app (launcher)
+3 fingers down           Show / hide the on-screen keyboard
+4 fingers up             WagonOS Settings
+4 fingers down           Close window
 SESSION
 Super+Shift+Q            Log out of dwm'
 

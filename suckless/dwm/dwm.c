@@ -263,6 +263,7 @@ static void updatetitle(Client *c);
 static void updatewindowtype(Client *c);
 static void updatewmhints(Client *c);
 static void view(const Arg *arg);
+static void shiftview(const Arg *arg);
 static Client *wintoclient(Window w);
 static Monitor *wintomon(Window w);
 static Client *wintosystrayicon(Window w);
@@ -2752,4 +2753,22 @@ main(int argc, char *argv[])
 	if (restart)
 		execvp(argv[0], argv);   /* WagonOS: reload in place; on failure just exit */
 	return EXIT_SUCCESS;
+}
+
+/* WagonOS: go to the previous / next workspace (wraps around); used by touch swipes */
+void
+shiftview(const Arg *arg)
+{
+	Arg a;
+	unsigned int cur = selmon->tagset[selmon->seltags] & TAGMASK, n = LENGTH(tags);
+	int i;
+
+	for (i = 0; i < (int)n; i++)          /* from the lowest workspace shown */
+		if (cur & (1u << i))
+			break;
+	if (i == (int)n)
+		i = 0;
+	i = ((i + arg->i) % (int)n + (int)n) % (int)n;
+	a.ui = 1u << i;
+	view(&a);
 }

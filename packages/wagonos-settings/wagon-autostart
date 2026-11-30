@@ -23,6 +23,15 @@ fi
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
 command -v wagon-apps >/dev/null 2>&1 && wagon-apps   # ~/Applications (AppImages)
 
+# Touchscreens (Handheld bundle): gestures, and the on-screen keyboard (pops up in text boxes)
+if command -v touchegg >/dev/null 2>&1 && ! pgrep -u "$uid" -x touchegg >/dev/null 2>&1; then
+	touchegg >/dev/null 2>&1 &
+fi
+if command -v onboard >/dev/null 2>&1 && xinput list --name-only 2>/dev/null | grep -qi touch \
+	&& ! pgrep -u "$uid" -x onboard >/dev/null 2>&1; then
+	onboard >/dev/null 2>&1 &
+fi
+
 # Game controllers drive the desktop: hold Home + a button (wagon-pad --help)
 if command -v wagon-pad >/dev/null 2>&1 && python3 -c 'import evdev' 2>/dev/null && ! running 'wagon-pad'; then
 	wagon-pad >/dev/null 2>&1 &

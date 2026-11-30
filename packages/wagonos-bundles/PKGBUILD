@@ -3,9 +3,11 @@
 pkgbase=wagonos-bundles
 pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-handheld)
 pkgver=1.0.0
-pkgrel=3
+pkgrel=4
 arch=('any')
 license=('MIT')
+source=('touchegg.conf' '91_wagonos-handheld.gschema.override' 'wagon-osk')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 package_wagonos-gaming() {
   pkgdesc="WagonOS Gaming: Steam, Lutris, Wine, Prism Launcher, gamemode, MangoHud, controllers"
@@ -22,8 +24,13 @@ package_wagonos-dev() {
            'github-cli' 'nodejs' 'virt-manager' 'qemu-desktop')
 }
 package_wagonos-handheld() {
-  pkgdesc="WagonOS Handheld: controller support (InputPlumber), power control, tilt sensor, Steam gaming mode"
-  depends=('wagonos-gaming' 'inputplumber' 'ryzenadj' 'iio-sensor-proxy' 'gamescope')
+  pkgdesc="WagonOS Handheld: controller support, touch gestures, on-screen keyboard, power control, tilt sensor, Steam gaming mode"
+  depends=('wagonos-gaming' 'inputplumber' 'ryzenadj' 'iio-sensor-proxy' 'gamescope'
+           'onboard' 'touchegg')
+  install=wagonos-handheld.install
+  install -Dm644 "${srcdir}/touchegg.conf" "${pkgdir}/etc/xdg/touchegg/touchegg.conf"
+  install -Dm644 "${srcdir}/91_wagonos-handheld.gschema.override" "${pkgdir}/usr/share/glib-2.0/schemas/91_wagonos-handheld.gschema.override"
+  install -Dm755 "${srcdir}/wagon-osk" "${pkgdir}/usr/bin/wagon-osk"
 }
 package_wagonos-chat() {
   pkgdesc="WagonOS Chat: Discord"

@@ -10,6 +10,7 @@ Hold the Home button (the AYANEO / Xbox / Steam / PS button) and press:
     LB / RB  previous / next window    (Super+K / Super+J)
     D-pad    workspace 1 / 2 / 3 / 4   (up / right / down / left)
     Start    keyboard shortcuts help   (Super+/)
+    Select   on-screen keyboard
     R3       mouse mode on/off: the right stick moves the pointer,
              RT clicks, LT right-clicks, the left stick scrolls
 
@@ -153,6 +154,12 @@ class Pad:
                 self.used = True
                 self.mouse = not self.mouse
                 notify("Mouse mode on: right stick moves, RT clicks" if self.mouse else "Mouse mode off")
+            elif code == e.BTN_SELECT:
+                self.used = True
+                try:
+                    subprocess.Popen(["wagon-osk"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
             elif code in COMBOS:
                 self.used = True
                 self.x.keys(*COMBOS[code])
