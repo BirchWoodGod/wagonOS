@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# WagonOS setup: the one script that rebuilds this machine.
+# WagonOS setup: turn an existing Manjaro install into WagonOS.
 #
 # Run it as yourself (NOT with sudo in front). It asks for your password once.
 #
-#   ./setup.sh --dry-run    show every step and command, change nothing
-#   ./setup.sh              do it
+#   ./setup.sh [--dry-run] [--debloat] [--github]
 #
-# System (needs your password):
+#   --dry-run   show every step and command, change nothing
+#   --debloat   also remove Ollama and the bloat list below (steps 4-5). Off by default:
+#               it uninstalls Flatpak and all its apps, printing (CUPS), Samba/NFS, ...
+#   --github    also do the GitHub steps (7-9): login, git identity, SSH key, clone repos
+#
+# Always (needs your password):
 #   1. Full system update (pacman -Syu)
-#   2. Add the [wagonos] pacman repo and install the WagonOS packages from it
+#   2. Build the package repo if ./repo is missing (./build-repo.sh), add the [wagonos]
+#      pacman repo and install the WagonOS packages from it
 #      (oh-my-posh, wagonos-settings with the whole app list, wagonos-desktop = dwm/st/bar)
-#   3. Switch dwm, st and the bar to the packaged versions; update the Ly config
+#   3. Switch dwm, st, the bar, slock, dmenu and the live wallpapers to the packaged
+#      versions (older copies in /usr/local/bin are renamed *.pre-wagonos); update the Ly config
+# Only with --debloat:
 #   4. Remove Ollama completely (program, libraries, service, models, system user)
 #   5. Remove bloat: VLC + plugins, SMPlayer, Audacious, Engrampa, Viewnior, Pamac, Timeshift,
 #      Pidgin, Mugshot, Yelp, Galculator, gcolor3, old wallpaper packs, Matcha theme,
@@ -21,17 +28,18 @@
 #      A guard refuses to remove anything if git, zsh, flatpak, drivers, boot or other
 #      protected packages would be affected. Then: package cache down to 1 version, system log
 #      capped at 200 MB, 'wait for network at boot' turned off.
-# Your home folder (only creates what's missing; never overwrites or deletes anything):
+# Always, your home folder (only creates what's missing; never overwrites or deletes anything):
 #   6. Standard folders, ~/.zshrc (if missing), 'wagon-autostart &' in ~/.xinitrc (backed up first)
+# Only with --github:
 #   7. GitHub login (optional, it asks) + git name/email (private GitHub noreply address)
 #   8. SSH key (if missing), added to GitHub if you logged in
-#   9. Re-clone your GitHub repos + Chupathingy into ~/claude-workspace/github (all if logged in, public ones otherwise)
+#   9. Re-clone your GitHub repos (+ EXTRA_REPOS) into ~/claude-workspace/github
+#      (all if logged in, public ones otherwise)
 #
 # Safe to run again: every step checks what's already done and skips it.
 # If anything fails, it stops right there and tells you the line.
 set -Eeuo pipefail
 
-OWNER=birchwoodgod
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$HERE/repo"
 REPO_BLOCK="
@@ -39,7 +47,7 @@ REPO_BLOCK="
 SigLevel = Optional TrustAll
 Server = file://$REPO"
 CLONES="$HOME/claude-workspace/github"
-GH_USER=BirchWoodGod
+GH_USER=BirchWoodGod      # whose public repos to clone when not logged in to GitHub
 EXTRA_REPOS=(ChupathingyCE/chupathingyce)
 BLOAT=(vlc smplayer wallpapers-2018 wallpapers-juhraya matcha-gtk-theme
        cantarell-fonts electron36 electron37 ffmpeg4.4 gcovr lib32-libcap libayatana-indicator
@@ -59,12 +67,15 @@ PROTECT=(base sudo pacman systemd glibc bash zsh git openssh github-cli zip unzi
          manjaro-system linux612 linux618 mesa vulkan-radeon lib32-vulkan-radeon python
          steam firefox discord)
 
-DRY=0
-case "${1:-}" in
-	"") ;;
-	--dry-run) DRY=1 ;;
-	*) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
-esac
+DRY=0 DEBLOAT=0 GITHUB=0
+for arg in "$@"; do
+	case "$arg" in
+		--dry-run) DRY=1 ;;
+		--debloat) DEBLOAT=1 ;;
+		--github)  GITHUB=1 ;;
+		*) echo "usage: $0 [--dry-run] [--debloat] [--github]" >&2; exit 2 ;;
+	esac
+done
 
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
@@ -77,20 +88,26 @@ trap 'printf "\n\033[1;31mERROR: a command failed on line %s. Nothing after it r
 step "Checking the system"
 if (( DRY )); then info "dry run: nothing will be changed"; fi
 (( EUID != 0 )) || die "don't put sudo in front. Run it as yourself:  ./setup.sh"
-[[ "$(id -un)" == "$OWNER" ]] || die "run this from the $OWNER account"
-[[ "$HOME" == "/home/$OWNER" && -d "$HOME" ]] || die "unexpected HOME: $HOME"
+[[ "$HOME" == /home/* && -d "$HOME" ]] || die "unexpected HOME: $HOME"
 grep -qi '^ID=manjaro' /etc/os-release || die "this is not Manjaro"
 [[ ! -e /var/lib/pacman/db.lck ]] || die "pacman is busy (another update is running). Wait for it, then run this again."
-for c in sudo pacman curl git gh ssh-keygen xdg-user-dirs-update cmp install; do
+need=(sudo pacman curl git makepkg repo-add make cc xdg-user-dirs-update install)
+(( ! GITHUB )) || need+=(gh ssh-keygen)
+for c in "${need[@]}"; do
 	command -v "$c" >/dev/null 2>&1 || die "missing program: $c"
 done
-[[ -f "$REPO/wagonos.db.tar.gz" ]] || die "the WagonOS package repo is missing ($REPO)"
+if [[ ! -f "$REPO/wagonos.db.tar.gz" ]]; then
+	info "the WagonOS package repo isn't built yet; building it now ($REPO)"
+	run "$HERE/build-repo.sh"
+fi
 mirror="$(sed -n 's/^Server *= *//p' /etc/pacman.d/mirrorlist | head -n1)"
 [[ -n "$mirror" ]] || die "no mirror in /etc/pacman.d/mirrorlist"
 host="$(printf '%s' "$mirror" | sed -E 's#^[a-z]+://([^/]+).*#\1#')"
 curl -fsS --max-time 15 -o /dev/null "https://$host/" || curl -fsS --max-time 15 -o /dev/null -I "https://$host/" \
 	|| die "can't reach the package mirror ($host). Check the internet connection."
-curl -fsS --max-time 15 -o /dev/null https://github.com/ || die "can't reach github.com. Check the internet connection."
+if (( GITHUB )); then
+	curl -fsS --max-time 15 -o /dev/null https://github.com/ || die "can't reach github.com. Check the internet connection."
+fi
 # Files the WagonOS packages install must not already belong to something else.
 for f in /usr/bin/oh-my-posh /etc/zsh/zshrc /etc/gtk-3.0/settings.ini /etc/gtk-4.0/settings.ini \
          /usr/bin/claude-box /usr/bin/wagon-autostart /usr/bin/wagon-settings /usr/bin/wagon-keys \
@@ -105,7 +122,9 @@ for f in /usr/bin/oh-my-posh /etc/zsh/zshrc /etc/gtk-3.0/settings.ini /etc/gtk-4
 			|| die "$f already exists and isn't from WagonOS. Move it away first."
 	fi
 done
-info "ok: Manjaro, pacman free, mirror ($host) and GitHub reachable, no file conflicts"
+info "ok: Manjaro, pacman free, mirror ($host) reachable, no file conflicts"
+(( DEBLOAT )) || info "steps 4-5 (remove Ollama + bloat) are skipped; add --debloat to run them"
+(( GITHUB ))  || info "steps 7-9 (GitHub, SSH key, clone repos) are skipped; add --github to run them"
 
 if (( ! DRY )); then
 	info "your password is needed once for the system steps"
@@ -135,17 +154,18 @@ fi
 run sudo pacman -Syu --needed oh-my-posh wagonos-settings wagonos-desktop
 
 # ================================================================ 3. dwm + st + bar
-step "3/9 Switching dwm, st and the bar to the pacman packages, updating the Ly config"
-# Old copies in /usr/local/bin would hide the packaged ones in /usr/bin. (The originals
-# from before WagonOS are kept as /usr/local/bin/*.pre-wagonos.)
+step "3/9 Switching dwm, st, the bar and friends to the pacman packages, updating the Ly config"
+# Old copies in /usr/local/bin would hide the packaged ones in /usr/bin. They are renamed to
+# *.pre-wagonos (an earlier backup with that name is kept; the newer copy is then removed).
 switched=0
-for f in /usr/local/bin/dwm /usr/local/bin/st /usr/local/bin/slstatus; do
-	if [[ -e "$f" ]]; then
-		run sudo rm -f -- "$f"
-		switched=1
-	fi
+for b in dwm st slstatus slock dmenu dmenu_run dmenu_path stest \
+         doomfire xmatrix xcolormix xgameoflife xblackhole xstarfield xrain xfireflies; do
+	f="/usr/local/bin/$b"
+	[[ -e "$f" ]] || continue
+	if [[ -e "$f.pre-wagonos" ]]; then run sudo rm -f -- "$f"; else run sudo mv -- "$f" "$f.pre-wagonos"; fi
+	switched=1
 done
-(( switched )) || info "dwm, st and the bar already come from the wagonos-desktop package"
+(( switched )) || info "nothing in /usr/local/bin hides the WagonOS packages"
 # The bar is now kept running by wagon-bar (started by wagon-autostart), not by ~/.xinitrc.
 if [[ -f "$HOME/.xinitrc" ]] && grep -qx 'slstatus &' "$HOME/.xinitrc"; then
 	if [[ ! -e "$HOME/.xinitrc.pre-wagonos" ]]; then run cp -p "$HOME/.xinitrc" "$HOME/.xinitrc.pre-wagonos"; fi
@@ -178,6 +198,7 @@ else
 	info "Ly config is up to date"
 fi
 
+if (( DEBLOAT )); then
 # ================================================================ 4. ollama
 step "4/9 Removing Ollama completely"
 if systemctl is-enabled ollama.service >/dev/null 2>&1 || systemctl is-active ollama.service >/dev/null 2>&1; then
@@ -245,6 +266,7 @@ if systemctl is-enabled NetworkManager-wait-online.service >/dev/null 2>&1; then
 	info "turning off 'wait for network at boot' (only slows down booting on a desktop)"
 	run sudo systemctl disable NetworkManager-wait-online.service
 fi
+fi   # DEBLOAT
 
 # ================================================================ 6. home folder
 step "6/9 Home folder: standard folders, ~/.zshrc, ~/.xinitrc"
@@ -290,9 +312,12 @@ if [[ -f "$xrc" ]] && grep -qx 'xcolormix &' "$xrc"; then
 	run sed -i '/^xcolormix &$/d' "$xrc"
 fi
 
+gh_ok=0
+key="$HOME/.ssh/id_ed25519"
+failed=()
+if (( GITHUB )); then
 # ================================================================ 7. github
 step "7/9 GitHub login and git identity (optional)"
-gh_ok=0
 if gh auth status >/dev/null 2>&1; then
 	info "already logged in to GitHub"
 	gh_ok=1
@@ -325,7 +350,6 @@ fi
 
 # ================================================================ 8. ssh key
 step "8/9 SSH key"
-key="$HOME/.ssh/id_ed25519"
 if [[ -e "$key" ]]; then
 	info "$key exists, left alone"
 else
@@ -349,10 +373,9 @@ fi
 
 # ================================================================ 9. repos
 step "9/9 Re-cloning your GitHub repos into $CLONES"
-failed=()
 run mkdir -p "$CLONES"
 if (( gh_ok )); then
-	repo_list="$(gh repo list "$GH_USER" --limit 300 --json nameWithOwner --jq '.[].nameWithOwner')"
+	repo_list="$(gh repo list "$(gh api user --jq .login)" --limit 300 --json nameWithOwner --jq '.[].nameWithOwner')"
 else
 	info "not logged in: cloning your public repos only"
 	repo_list="$(curl -fsS --max-time 30 "https://api.github.com/users/$GH_USER/repos?per_page=100&type=owner" \
@@ -372,6 +395,7 @@ for r in "${repos[@]}"; do
 		failed+=("$r")
 	fi
 done
+fi   # GITHUB
 
 # ================================================================ done
 trap - ERR
@@ -383,15 +407,15 @@ fi
 if (( ${#failed[@]} )); then
 	warn "these repos didn't clone (run ./setup.sh again to retry just them): ${failed[*]}"
 fi
-if [[ -r "$key.pub" ]]; then
-	info "Public SSH key (add it to the Linode's ~/.ssh/authorized_keys; use the Linode web console if needed):"
+if (( GITHUB )) && [[ -r "$key.pub" ]]; then
+	info "Public SSH key (add it to any server's ~/.ssh/authorized_keys that you log in to):"
 	info "  $(<"$key.pub")"
 fi
 info ""
 info "Now: log out (Super+Shift+Q) and log back in through Ly to start the new dwm."
-info "Then sign in to: Steam, Firefox Sync, Discord, Prism Launcher (Microsoft account)."
+info "Then sign in to your apps (Firefox Sync, Steam, Discord, ...)."
 info "Super+S = WagonOS Settings (Appearance: colors, fonts, borders, bar, cursor, login screen)"
 info "Super+V = volume   Super+Shift+B = Bluetooth   Super+/ = all shortcuts   wagonfetch"
 info "Log out once (Super+Shift+Q) so the new dwm starts; after that, Appearance changes apply instantly."
 info "Sandboxed Claude: claude-box    Update everything: sudo pacman -Syu"
-info "Undo dwm/st: sudo mv /usr/local/bin/dwm.pre-wagonos /usr/local/bin/dwm   (same for st)"
+info "Undo dwm/st: sudo mv /usr/local/bin/dwm.pre-wagonos /usr/local/bin/dwm   (same for st, slock, ...)"
