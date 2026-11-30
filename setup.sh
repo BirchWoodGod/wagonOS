@@ -297,11 +297,11 @@ backup_xinitrc() {
 	backed_up=1
 }
 if [[ ! -f "$xrc" ]]; then
-	warn "$xrc not found; add 'wagon-autostart &' above 'exec dwm' yourself"
+	info "$xrc not found: fine, the WagonOS session starts WagonOS without one (wagon-session)"
 elif grep -q '^wagon-autostart' "$xrc"; then
 	info "$xrc already starts wagon-autostart"
 elif ! grep -q '^exec dwm' "$xrc"; then
-	warn "no 'exec dwm' line in $xrc; add 'wagon-autostart &' above it yourself"
+	info "$xrc doesn't start dwm (another desktop's?): left alone; the WagonOS session doesn't use it"
 else
 	backup_xinitrc
 	run sed -i '/^exec dwm/i wagon-autostart \&' "$xrc"

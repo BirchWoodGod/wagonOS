@@ -1,0 +1,15 @@
+#!/bin/sh
+# wagon-session - the "WagonOS" login session (Ly runs it).
+# Uses your ~/.xinitrc when it starts dwm (so your own changes there still count);
+# otherwise (no ~/.xinitrc, or one from another desktop) starts WagonOS directly.
+wagon-rotate          # sideways screens the right way up before dwm sizes its bar
+xrc="$HOME/.xinitrc"
+if [ -f "$xrc" ] && grep -q '^[^#]*\bdwm\b' "$xrc"; then
+	exec /bin/sh "$xrc"
+fi
+if [ -r /usr/share/wagonos/skel/.xinitrc ]; then
+	exec /bin/sh /usr/share/wagonos/skel/.xinitrc
+fi
+xset -dpms; xset s off
+command -v wagon-autostart >/dev/null 2>&1 && wagon-autostart &
+exec dwm

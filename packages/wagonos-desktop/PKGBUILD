@@ -1,7 +1,7 @@
 # WagonOS desktop: dwm, st, slstatus, slock, dmenu and live wallpapers (built from ../../suckless by build-repo.sh)
 pkgname=wagonos-desktop
 pkgver=1.0.0
-pkgrel=15
+pkgrel=16
 pkgdesc="WagonOS dwm, st, status bar, slock (blurred lock screen) and live wallpapers"
 arch=('x86_64')
 license=('MIT')
@@ -10,9 +10,9 @@ depends=('libx11' 'libxft' 'libxinerama' 'libxext' 'libxrandr' 'imlib2' 'fontcon
 conflicts=('dwm' 'st' 'slstatus' 'slock')
 install=wagonos-desktop.install
 # dwm/st/slstatus are copied in by ../../build-repo.sh from the suckless folders
-source=('dwm' 'st' 'slstatus' 'wagon-bar' 'wagonos.desktop' 'wagon-rotate' 'wagon-gamemode' 'wagonsteam.desktop'
+source=('dwm' 'wagon-session' 'st' 'slstatus' 'wagon-bar' 'wagonos.desktop' 'wagon-rotate' 'wagon-gamemode' 'wagonsteam.desktop'
         'slock' 'doomfire' 'xmatrix' 'xcolormix' 'xgameoflife' 'xblackhole' 'xstarfield' 'xrain' 'xfireflies' 'xblackhole-ATTRIBUTION' 'dmenu')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 "${srcdir}/dwm"       "${pkgdir}/usr/bin/dwm"
@@ -22,6 +22,7 @@ package() {
   install -Dm755 "${srcdir}/wagon-bar" "${pkgdir}/usr/bin/wagon-bar"
   install -Dm644 "${srcdir}/wagonos.desktop" "${pkgdir}/usr/share/xsessions/wagonos.desktop"
   install -Dm644 "${srcdir}/wagonsteam.desktop" "${pkgdir}/usr/share/xsessions/wagonsteam.desktop"
+  install -Dm755 "${srcdir}/wagon-session" "${pkgdir}/usr/bin/wagon-session"
   install -Dm755 "${srcdir}/wagon-rotate" "${pkgdir}/usr/bin/wagon-rotate"
   install -Dm755 "${srcdir}/wagon-gamemode" "${pkgdir}/usr/bin/wagon-gamemode"
   install -Dm4755 "${srcdir}/slock" "${pkgdir}/usr/bin/slock"     # setuid: it checks your password
