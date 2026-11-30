@@ -3,14 +3,14 @@
 pkgbase=wagonos-bundles
 pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-handheld)
 pkgver=1.0.0
-pkgrel=2
+pkgrel=3
 arch=('any')
 license=('MIT')
 
 package_wagonos-gaming() {
   pkgdesc="WagonOS Gaming: Steam, Lutris, Wine, Prism Launcher, gamemode, MangoHud, controllers"
   depends=('steam' 'gamemode' 'lib32-gamemode' 'mangohud' 'goverlay' 'gamescope' 'lutris'
-           'wine' 'winetricks' 'protontricks' 'prismlauncher' 'game-devices-udev')
+           'wine' 'winetricks' 'protontricks' 'prismlauncher' 'game-devices-udev' 'python-evdev')
 }
 package_wagonos-creator() {
   pkgdesc="WagonOS Creator: OBS Studio, GIMP, Shotcut, Audacity"

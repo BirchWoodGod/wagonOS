@@ -1,14 +1,14 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=21
+pkgrel=22
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
 license=('MIT')
 depends=(
   # desktop
   'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xset' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
-  'picom' 'dunst' 'libnotify' 'xdg-user-dirs' 'glib2' 'fuse2' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
+  'picom' 'dunst' 'libnotify' 'xdg-user-dirs' 'glib2' 'fuse2' 'libxtst' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
   'wagonos-win7-icons' 'ttf-modeseven' 'elementary-xfce-icon-theme' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
@@ -24,13 +24,13 @@ depends=(
   'pipewire' 'pipewire-pulse' 'wireplumber' 'pavucontrol' 'playerctl' 'libpulse'
   'bluez' 'bluez-utils'
 )
-source=('zshrc' 'wagon-apps' '90_wagonos.gschema.override' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
+source=('zshrc' 'wagon-pad' 'wagon-apps' '90_wagonos.gschema.override' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
         'wagonfetch' 'wagonos-logo.txt' 'fastfetch.jsonc' 'journald-wagonos.conf'
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
         'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
@@ -47,6 +47,7 @@ package() {
   install -Dm755 "${srcdir}/wagon-status"      "${pkgdir}/usr/bin/wagon-status"
   install -Dm755 "${srcdir}/wagon-barclick"    "${pkgdir}/usr/bin/wagon-barclick"
   install -Dm644 "${srcdir}/picom-wagonos.conf" "${pkgdir}/etc/xdg/wagonos/picom.conf"
+  install -Dm755 "${srcdir}/wagon-pad"         "${pkgdir}/usr/bin/wagon-pad"
   install -Dm755 "${srcdir}/wagon-apps"        "${pkgdir}/usr/bin/wagon-apps"
   install -Dm755 "${srcdir}/wagon-launcher"    "${pkgdir}/usr/bin/wagon-launcher"
   install -Dm644 "${srcdir}/launcher-hidden"   "${pkgdir}/usr/share/wagonos/launcher-hidden"

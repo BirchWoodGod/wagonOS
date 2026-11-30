@@ -55,6 +55,16 @@ Super+Left drag          Move a window
 Super+Right drag         Resize a window
 Super+Middle click       Float / unfloat a window
 Shift+mouse wheel        Scroll back in the terminal
+CONTROLLER (hold Home: the AYANEO / Xbox / Steam button)
+Home+A                   Open an app (launcher)
+Home+B                   Close window
+Home+X                   WagonOS Settings
+Home+Y                   Terminal
+Home+LB / Home+RB        Previous / next window
+Home+D-pad               Workspace 1 / 2 / 3 / 4 (up / right / down / left)
+Home+Start               This shortcut list
+Home+R3                  Mouse mode: right stick moves, RT clicks, LT right-clicks
+In a menu                D-pad moves, A picks, B closes
 SESSION
 Super+Shift+Q            Log out of dwm'
 
