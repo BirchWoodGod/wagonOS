@@ -6,6 +6,26 @@ Also works on touchscreen handhelds and with a game controller.
 
 > The earlier Ubuntu/live-build version of WagonOS lives on the `ubuntu-live-build` branch.
 
+<p align="center">
+<img src="docs/screenshots/desktop.png" width="49%" alt="The desktop: dwm's bar over a live wallpaper">
+<img src="docs/screenshots/terminal.png" width="49%" alt="A terminal with wagonfetch">
+</p>
+<p align="center">
+<img src="docs/screenshots/tiled.png" width="32%" alt="Tiled windows">
+<img src="docs/screenshots/settings.png" width="32%" alt="WagonOS Settings (Super+S), Appearance">
+<img src="docs/screenshots/files.png" width="32%" alt="Thunar in dark mode with the Windows 7 icons">
+</p>
+<p align="center">
+<img src="docs/screenshots/launcher.png" width="32%" alt="The app launcher (Super+P)">
+<img src="docs/screenshots/shortcuts.png" width="32%" alt="The shortcut list (Super+/)">
+<img src="docs/screenshots/login.png" width="32%" alt="The Ly login screen">
+</p>
+<p align="center">
+<img src="docs/screenshots/installer.png" width="49%" alt="The installer's summary step">
+</p>
+
+Screenshots from a virtual machine (`./iso/test-vm.sh showcase`).
+
 ## What you get
 
 | | |
