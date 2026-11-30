@@ -64,7 +64,7 @@ case "${1:-}" in
 			if [[ "$st" == Charging ]]; then icon="󰂄"
 			elif (( cap >= 90 )); then icon="󰁹"; elif (( cap >= 60 )); then icon="󰂀"
 			elif (( cap >= 30 )); then icon="󰁾"; elif (( cap >= 15 )); then icon="󰁻"; else icon="󰂃"; fi
-			echo "$icon $cap%   "
+			if [[ "$st" == Charging ]]; then echo "$icon BAT $cap% charging   "; else echo "$icon BAT $cap%   "; fi
 			exit 0
 		done
 		echo ""
