@@ -1,0 +1,10 @@
+# New-user defaults: fill /etc/skel only where nothing is there yet. On a fresh WagonOS
+# install the skel is empty; on an existing Manjaro another package already owns these.
+_wagon_skel() {
+	local f
+	for f in .xinitrc .zshrc; do
+		[ -e "/etc/skel/$f" ] || cp -p "/usr/share/wagonos/skel/$f" "/etc/skel/$f"
+	done
+}
+post_install() { _wagon_skel; }
+post_upgrade() { _wagon_skel; }

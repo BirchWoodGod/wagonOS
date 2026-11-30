@@ -46,3 +46,7 @@ suckless/wallpapers/xrain/xrain
 suckless/wallpapers/xfireflies/xfireflies
 suckless/wallpapers/*/*.o
 suckless/wallpapers/xblackhole/frames.h
+# python bytecode, patch leftovers
+__pycache__/
+*.pyc
+*.orig
