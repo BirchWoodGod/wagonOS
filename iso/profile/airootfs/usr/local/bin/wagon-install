@@ -379,20 +379,22 @@ SETUP
 }
 # A checklist: finished steps get a ✓, the current one a spinner.
 show_progress() {
+	# Header drawn once; then only the checklist lines are rewritten in place (no screen
+	# clears, which flicker on the Linux console). The spinner turns every 0.2 s.
 	local pid=$1 frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 lines n k
+	clear
 	printf '\033[?25l'                       # hide the cursor while the checklist runs
+	printf '\n'; "$GUM" style --margin "0 2" --foreground 10 --bold "WagonOS"
+	"$GUM" style --margin "0 2" --foreground 8 "Installing  ·  don't turn the computer off"
 	while kill -0 "$pid" 2>/dev/null; do
 		mapfile -t lines < "$PROGRESS" 2>/dev/null || lines=()
 		n=${#lines[@]}
-		printf '\033[H\033[J'
-		printf '\n'; "$GUM" style --margin "0 2" --foreground 10 --bold "WagonOS"
-		"$GUM" style --margin "0 2" --foreground 8 "Installing  ·  don't turn the computer off"
-		printf '\n'
+		printf '\033[5;1H'                   # row 5: first checklist line
 		for (( k = 0; k < n; k++ )); do
-			if (( k < n - 1 )); then printf '  \033[92m✓\033[0m %s\n' "${lines[k]}"
-			else printf '  \033[92m%s\033[0m %s\n' "${frames[i % 10]}" "${lines[k]}"; fi
+			if (( k < n - 1 )); then printf '  \033[92m✓\033[0m %s\033[K\n' "${lines[k]}"
+			else printf '  \033[92m%s\033[0m %s\033[K\n' "${frames[i % 10]}" "${lines[k]}"; fi
 		done
-		i=$((i + 1)); sleep 0.15
+		i=$((i + 1)); sleep 0.2
 	done
 	printf '\033[?25h'
 }
