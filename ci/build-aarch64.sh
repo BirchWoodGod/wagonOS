@@ -32,3 +32,12 @@ docker run --rm -v "$HERE:/src" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" wa
 	su builder -c "cd /src && ./build-repo.sh"
 	chown -R "$HOST_UID:$HOST_GID" /src
 '
+
+# every package file must be in the index, and nothing built for x86_64
+cd "$HERE/repo"
+files=$(ls -1 ./*.pkg.tar.* | wc -l)
+indexed=$(bsdtar -tf wagonos.db.tar.gz | grep -c '/desc$')
+echo "packages: $files files, $indexed in wagonos.db"
+(( files == indexed )) || { echo "wagonos.db doesn't list every package" >&2; exit 1; }
+! ls ./*-x86_64.pkg.tar.* >/dev/null 2>&1 || { echo "x86_64 packages in an ARM build" >&2; exit 1; }
+
