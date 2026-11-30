@@ -1,0 +1,55 @@
+# Builds the WagonOS packages for ARM (Apple Silicon Macs on Asahi Linux) on GitHub's ARM
+# runners, in a clean Arch Linux ARM system. Pushes to main publish them as the "repo-aarch64"
+# release, which ./setup.sh on a Mac installs from. Pull requests only build (a check).
+name: ARM packages
+
+on:
+  push:
+    branches: [main]
+    paths: ['packages/**', 'suckless/**', 'build-repo.sh', 'ci/**', 'release.sh', '.github/workflows/aarch64.yml']
+  pull_request:
+    paths: ['packages/**', 'suckless/**', 'build-repo.sh', 'ci/**', 'release.sh', '.github/workflows/aarch64.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: aarch64-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in Arch Linux ARM
+        run: ./ci/build-aarch64.sh
+      - name: Packages
+        run: ls -l repo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wagonos-aarch64
+          path: repo/
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'BirchWoodGod/wagonOS'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-repo-aarch64
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wagonos-aarch64
+          path: repo
+      - name: Publish the repo-aarch64 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./release.sh repo
