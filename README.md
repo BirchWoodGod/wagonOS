@@ -1,8 +1,8 @@
 # WagonOS
 
 A clean, simple desktop built on Manjaro: **dwm + Ly on X11**, everything installed and
-updated with **pacman** (no Flatpak, no AUR helper). Keyboard-driven, with small dmenu
-menus instead of settings windows.
+updated with **pacman**. Keyboard-driven, with small dmenu menus instead of settings windows.
+Also works on touchscreen handhelds and with a game controller.
 
 > The earlier Ubuntu/live-build version of WagonOS lives on the `ubuntu-live-build` branch.
 
@@ -10,38 +10,83 @@ menus instead of settings windows.
 
 | | |
 |---|---|
-| Desktop | dwm with a clickable bar (music, Bluetooth, volume), Ly login, live wallpapers |
-| Settings | **Super+S**: appearance (dark/light, accent colour, fonts, borders, bar, cursor, transparency, login screen), network, Bluetooth, sound, displays, launcher apps, updates, power |
-| Launcher | **Super+P**: only real apps; type any command to run it |
+| Desktop | dwm with a clickable bar (music, Bluetooth, volume, battery), Ly login, live wallpapers, slock lock screen |
+| Settings | **Super+S**: appearance (dark/light, accent colour, fonts, borders, bar, cursor, transparency, wallpaper, login screen), network, Bluetooth, sound, displays, launcher apps, updates, power |
+| Launcher | **Super+P**: only real apps (plus AppImages in `~/Applications`); type any command to run it |
 | Shortcuts | **Super+/** lists them all; **Super+V** volume, **Super+Shift+B** Bluetooth |
-| Terminal | st (scrollback, transparency) + zsh with oh-my-posh |
-| Extras | `wagonfetch` (fastfetch with a live Game of Life), `claude-box` (sandboxed Claude Code) |
+| Terminal | st (scrollback, transparency) + zsh with oh-my-posh (`wagon-theme` to switch prompts) |
+| Apps | `wagon install/update/remove/search` for the repos **and** the AUR (you read each PKGBUILD first) |
+| Extras | `wagonfetch` (fastfetch with a live logo), `claude-box` (sandboxed Claude Code), `wagon-pad` (drive the desktop with a controller) |
+
+## Installing
+
+**Fresh install (erases a disk):** download the ISO from the
+[latest release](https://github.com/BirchWoodGod/wagonOS/releases/latest), write it to a USB
+stick and boot it. The text installer asks for the disk, user, timezone and optional bundles.
+Installed systems get WagonOS updates from the
+[`repo` release](https://github.com/BirchWoodGod/wagonOS/releases/tag/repo) with a normal
+`sudo pacman -Syu`.
+
+**On an existing Manjaro install:** clone this repo and run
+
+    ./setup.sh --dry-run     # see every step first
+    ./setup.sh               # update, build + add the [wagonos] repo, install, wire up ~/.xinitrc
+
+It builds the package repo into `./repo` if needed, installs the WagonOS packages, renames old
+dwm/st/dmenu/... copies in `/usr/local/bin` to `*.pre-wagonos`, and adds `wagon-autostart &`
+to `~/.xinitrc` (backed up first). Two opt-in extras:
+
+| Flag | Does |
+|---|---|
+| `--debloat` | Removes Ollama and a long list of apps: **Flatpak with all its apps, printing (CUPS), Samba/NFS**, VLC, Pamac, Timeshift, ... (see the top of `setup.sh`) |
+| `--github` | GitHub login, git name/email, SSH key, and clones your repos into `~/claude-workspace/github` |
+
+Then log out and pick **WagonOS** in Ly.
+
+## Optional bundles
+
+Small packages that just pull in a set of apps. Install or remove them any time with pacman.
+
+| Package | Apps |
+|---|---|
+| `wagonos-gaming` | Steam, Lutris, Wine, Prism Launcher, gamemode, MangoHud, gamescope |
+| `wagonos-creator` | OBS Studio, GIMP, Shotcut, Audacity |
+| `wagonos-dev` | build tools, GitHub CLI, Node.js, virt-manager/QEMU |
+| `wagonos-chat` | Discord |
+| `wagonos-handheld` | controller support, touch gestures, on-screen keyboard, power control, tilt sensor, Steam gaming mode |
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `packages/wagonos-settings/` | Settings, menus, shell config, the app list (depends on every WagonOS app) |
-| `packages/wagonos-desktop/` | Packages dwm, st and slstatus (built from `suckless/`) + `wagon-bar` |
+| `packages/wagonos-settings/` | Settings, menus, shell config, `wagon`, the app list (depends on every WagonOS app) |
+| `packages/wagonos-desktop/` | Packages dwm, st, slstatus, slock, dmenu and the live wallpapers (built from `suckless/`) + `wagon-bar` |
+| `packages/wagonos-bundles/` | The optional bundles above |
+| `packages/wagonos-art/` | Win7 icon theme + ModeSeven font (sources are downloaded, not in git) |
 | `packages/oh-my-posh/` | oh-my-posh release binary + themes, checksum-pinned |
-| `suckless/` | dwm, st and slstatus sources with the WagonOS patches |
-| `build-repo.sh` | Builds all packages into a pacman repo (`repo/`, not in git) |
-| `setup.sh` | One-time setup of an existing Manjaro install (first install only) |
+| `suckless/` | dwm, st, slstatus, slock, dmenu and the wallpaper programs, with the WagonOS patches |
+| `iso/` | archiso profile, the `wagon-install` installer, `build-iso.sh`, `test-vm.sh` |
+| `build-repo.sh` | Compiles `suckless/` and builds all packages into a pacman repo (`repo/`, not in git) |
+| `release.sh` | Publishes the repo (`./release.sh repo`) or the newest ISO (`./release.sh iso`) on GitHub |
+| `setup.sh` | Turns an existing Manjaro install into WagonOS (see above) |
 
 ## Building
 
-    make -C suckless/dwm && make -C suckless/st && make -C suckless/slstatus
-    ./build-repo.sh
+    ./build-repo.sh                                  # -> repo/
+    sudo pacman -S --needed archiso && sudo ./iso/build-iso.sh   # -> iso/out/*.iso
+    ./iso/test-vm.sh install uefi                    # hands-free install in a VM
 
-Then, with the repo in `/etc/pacman.conf`:
+Bump `pkgrel` in a package's PKGBUILD before rebuilding it so pacman sees an update. Without the
+artwork sources in `packages/wagonos-art/`, `build-repo.sh` reuses the published art packages.
+
+To use a local build, add to `/etc/pacman.conf`:
 
     [wagonos]
     SigLevel = Optional TrustAll
-    Server = file:///path/to/wagonos/repo
-
-updates arrive with `sudo pacman -Syu` (or Super+S -> Update system).
+    Server = file:///path/to/wagonOS/repo
 
 ## Licenses
 
-WagonOS's own scripts and configs: MIT. dwm, st and slstatus keep their original licenses
-(see `suckless/*/LICENSE`). oh-my-posh is MIT (downloaded from its official releases).
+WagonOS's own scripts and configs: MIT. dwm, st, slstatus, slock and dmenu keep their original
+licenses (see `suckless/*/LICENSE`). oh-my-posh is MIT (downloaded from its official releases).
+The Win7 icon theme is CC BY-NC-SA; ModeSeven is freeware.
