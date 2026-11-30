@@ -14,6 +14,9 @@ Hold the Home button (the AYANEO / Xbox / Steam / PS button) and press:
     R3       mouse mode on/off: the right stick moves the pointer,
              RT clicks, LT right-clicks, the left stick scrolls
 
+AYANEO handhelds: the AYA button works as Home (tap it alone for the app launcher),
+LC shows/hides the on-screen keyboard and RC opens WagonOS Settings.
+
 While a menu is open (launcher, Settings, ...): D-pad moves, A picks, B closes it.
 Games still get every button; the shortcuts only act while Home is held.
 
@@ -100,6 +103,26 @@ def is_pad(dev):
     keys = dev.capabilities().get(e.EV_KEY, [])
     return e.BTN_MODE in keys and e.BTN_SOUTH in keys
 
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+# AYANEO's own buttons arrive as keyboard keys: AYA = F23, LC = F21, RC = F22
+AYANEO = "AYANEO" in read("/sys/class/dmi/id/sys_vendor").upper().replace(" ", "")
+AYA, LC, RC = e.KEY_F23, e.KEY_F21, e.KEY_F22
+
+def is_aya_keys(dev):
+    return AYANEO and AYA in dev.capabilities().get(e.EV_KEY, [])
+
+def run_quiet(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
 # ------------------------------------------------------------------ the controller logic
 HOME = e.BTN_MODE
 COMBOS = {   # Home + button -> keys
@@ -134,11 +157,20 @@ class Pad:
             self.x.keys(DPAD_KEY[direction])
 
     def key(self, code, value):
-        if code == HOME:
+        if code in (HOME, AYA):
             if value == 1:
                 self.home, self.used = True, False
             elif value == 0:
+                if code == AYA and self.home and not self.used:
+                    self.x.keys("Super_L", "p")      # AYA tapped by itself: app launcher
                 self.home = False
+            return
+        if code in (LC, RC):
+            if value == 1:
+                if code == LC:
+                    run_quiet(["wagon-osk"])
+                else:
+                    self.x.keys("Super_L", "s")
             return
         if code in DPAD_BTN:
             if value == 1:
@@ -156,10 +188,7 @@ class Pad:
                 notify("Mouse mode on: right stick moves, RT clicks" if self.mouse else "Mouse mode off")
             elif code == e.BTN_SELECT:
                 self.used = True
-                try:
-                    subprocess.Popen(["wagon-osk"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except OSError:
-                    pass
+                run_quiet(["wagon-osk"])
             elif code in COMBOS:
                 self.used = True
                 self.x.keys(*COMBOS[code])
@@ -213,7 +242,7 @@ def scan():
             d = evdev.InputDevice(path)
         except OSError:
             continue
-        if is_pad(d):
+        if is_pad(d) or is_aya_keys(d):
             pads.append(d)
         else:
             d.close()
@@ -221,7 +250,8 @@ def scan():
 
 def run():
     x = X()
-    pads = {}       # path -> (device, Pad, absinfo)
+    pads = {}       # path -> (device, Pad, absinfo); one shared Pad, so AYA + controller combine
+    pad_state = Pad(x)
     sel = selectors.DefaultSelector()
     last_scan = 0.0
     last_tick = time.monotonic()
@@ -233,7 +263,7 @@ def run():
                 if d.path in pads:
                     d.close(); continue
                 absinfo = dict(d.capabilities(absinfo=True).get(e.EV_ABS, []))
-                pads[d.path] = (d, Pad(x), absinfo)
+                pads[d.path] = (d, pad_state, absinfo)
                 sel.register(d, selectors.EVENT_READ)
         for key, _ in sel.select(timeout=0.01):
             d = key.fileobj
@@ -248,8 +278,7 @@ def run():
                 sel.unregister(d)
                 pads.pop(d.path, None)
         now = time.monotonic()
-        for _, pad, _ in pads.values():
-            pad.tick(now - last_tick)
+        pad_state.tick(now - last_tick)
         last_tick = now
 
 def main():
@@ -262,6 +291,7 @@ def main():
             print(f"{d.path}  {d.name}")
         if not pads:
             print("No controller with a Home button found. Is it connected? (Are you in the 'input' group?)")
+        print("AYANEO buttons (AYA/LC/RC):", "yes" if AYANEO else "not an AYANEO")
         return
     if arg == "--watch":
         pads = scan()
