@@ -1,12 +1,14 @@
 # WagonOS desktop: dwm, st, slstatus, slock, dmenu and live wallpapers (built from ../../suckless by build-repo.sh)
 pkgname=wagonos-desktop
 pkgver=1.0.0
-pkgrel=16
+pkgrel=18
 pkgdesc="WagonOS dwm, st, status bar, slock (blurred lock screen) and live wallpapers"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('libx11' 'libxft' 'libxinerama' 'libxext' 'libxrandr' 'imlib2' 'fontconfig' 'freetype2'
          'xorg-xprop' 'xorg-xrandr' 'xorg-xinput' 'ncurses' 'dmenu')
+# Extra icon theme for Super+S -> Appearance. Manjaro has it, Arch Linux ARM doesn't (AUR there).
+depends_x86_64=('elementary-xfce-icon-theme')
 conflicts=('dwm' 'st' 'slstatus' 'slock')
 install=wagonos-desktop.install
 # dwm/st/slstatus are copied in by ../../build-repo.sh from the suckless folders

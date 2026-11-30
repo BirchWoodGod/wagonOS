@@ -3,18 +3,20 @@ pkgname=oh-my-posh
 pkgver=33.4.1
 pkgrel=1
 pkgdesc="Prompt theme engine for any shell (official release binary)"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://ohmyposh.dev"
 license=('MIT')
 _rel="https://github.com/JanDeDobbeleer/oh-my-posh/releases/download/v${pkgver}"
-source=("posh-${pkgver}::${_rel}/posh-linux-amd64"
-        "themes-${pkgver}.zip::${_rel}/themes.zip")
+source=("themes-${pkgver}.zip::${_rel}/themes.zip")
+source_x86_64=("posh-${pkgver}-x86_64::${_rel}/posh-linux-amd64")
+source_aarch64=("posh-${pkgver}-aarch64::${_rel}/posh-linux-arm64")
 noextract=("themes-${pkgver}.zip")
-sha256sums=('48f0f61b1f106ec296f024ebaae675c4cd6f2a185a4132f9adfcd4db7f3a3a9d'
-            '8edb510843d66238260ac57eed04bde8df1379d142e176a84adbe6b78ae8db8c')
+sha256sums=('8edb510843d66238260ac57eed04bde8df1379d142e176a84adbe6b78ae8db8c')
+sha256sums_x86_64=('48f0f61b1f106ec296f024ebaae675c4cd6f2a185a4132f9adfcd4db7f3a3a9d')
+sha256sums_aarch64=('32001936db4f51d7ee4d5312823d1fb72eda8ec1fe6ce2efcaba884ec33d6129')
 
 package() {
-  install -Dm755 "${srcdir}/posh-${pkgver}" "${pkgdir}/usr/bin/oh-my-posh"
+  install -Dm755 "${srcdir}/posh-${pkgver}-${CARCH}" "${pkgdir}/usr/bin/oh-my-posh"
   install -d "${pkgdir}/usr/share/oh-my-posh/themes"
   bsdtar -xf "${srcdir}/themes-${pkgver}.zip" -C "${pkgdir}/usr/share/oh-my-posh/themes"
   chmod 644 "${pkgdir}"/usr/share/oh-my-posh/themes/*

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # WagonOS setup: turn an existing Manjaro install into WagonOS.
+# Also runs on Arch Linux ARM (Apple Silicon Macs with Asahi Linux, see README): the
+# packages are built for this machine's CPU, and apps that don't exist there are left out.
 #
 # Run it as yourself (NOT with sudo in front). It asks for your password once.
 #
@@ -16,7 +18,8 @@
 #      pacman repo and install the WagonOS packages from it
 #      (oh-my-posh, wagonos-settings with the whole app list, wagonos-desktop = dwm/st/bar)
 #   3. Switch dwm, st, the bar, slock, dmenu and the live wallpapers to the packaged
-#      versions (older copies in /usr/local/bin are renamed *.pre-wagonos); update the Ly config
+#      versions (older copies in /usr/local/bin are renamed *.pre-wagonos); update the Ly config;
+#      turn on Ly as the login screen if no other one is set up
 # Only with --debloat:
 #   4. Remove Ollama completely (program, libraries, service, models, system user)
 #   5. Remove bloat: VLC + plugins, SMPlayer, Audacious, Engrampa, Viewnior, Pamac, Timeshift,
@@ -89,7 +92,12 @@ step "Checking the system"
 if (( DRY )); then info "dry run: nothing will be changed"; fi
 (( EUID != 0 )) || die "don't put sudo in front. Run it as yourself:  ./setup.sh"
 [[ "$HOME" == /home/* && -d "$HOME" ]] || die "unexpected HOME: $HOME"
-grep -qi '^ID=manjaro' /etc/os-release || die "this is not Manjaro"
+distro="$(. /etc/os-release && printf '%s' "$ID")"
+case "$distro" in
+	manjaro) ;;
+	archarm|arch) warn "$distro (not Manjaro): supported for Apple Silicon Macs; --debloat's list is Manjaro's" ;;
+	*) die "this is not Manjaro or Arch Linux ARM ($distro)" ;;
+esac
 [[ ! -e /var/lib/pacman/db.lck ]] || die "pacman is busy (another update is running). Wait for it, then run this again."
 need=(sudo pacman curl git makepkg repo-add make cc xdg-user-dirs-update install)
 (( ! GITHUB )) || need+=(gh ssh-keygen)
@@ -103,7 +111,9 @@ fi
 mirror="$(sed -n 's/^Server *= *//p' /etc/pacman.d/mirrorlist | head -n1)"
 [[ -n "$mirror" ]] || die "no mirror in /etc/pacman.d/mirrorlist"
 host="$(printf '%s' "$mirror" | sed -E 's#^[a-z]+://([^/]+).*#\1#')"
-curl -fsS --max-time 15 -o /dev/null "https://$host/" || curl -fsS --max-time 15 -o /dev/null -I "https://$host/" \
+# (the mirror's own scheme: Arch Linux ARM's mirror is plain http)
+scheme="${mirror%%://*}"
+curl -fsS --max-time 15 -o /dev/null "$scheme://$host/" || curl -fsS --max-time 15 -o /dev/null -I "$scheme://$host/" \
 	|| die "can't reach the package mirror ($host). Check the internet connection."
 if (( GITHUB )); then
 	curl -fsS --max-time 15 -o /dev/null https://github.com/ || die "can't reach github.com. Check the internet connection."
@@ -122,7 +132,7 @@ for f in /usr/bin/oh-my-posh /etc/zsh/zshrc /etc/gtk-3.0/settings.ini /etc/gtk-4
 			|| die "$f already exists and isn't from WagonOS. Move it away first."
 	fi
 done
-info "ok: Manjaro, pacman free, mirror ($host) reachable, no file conflicts"
+info "ok: $distro ($(uname -m)), pacman free, mirror ($host) reachable, no file conflicts"
 (( DEBLOAT )) || info "steps 4-5 (remove Ollama + bloat) are skipped; add --debloat to run them"
 (( GITHUB ))  || info "steps 7-9 (GitHub, SSH key, clone repos) are skipped; add --github to run them"
 
@@ -196,6 +206,20 @@ if [[ -f /etc/ly/config.ini.pacnew ]]; then
 	run sudo /usr/lib/wagonos/ly-set "animation=$ly_anim"
 else
 	info "Ly config is up to date"
+fi
+
+# Login screen: turn on Ly if nothing else is set up (e.g. a fresh Arch Linux ARM install).
+# Another login screen (SDDM, LightDM, ...) is left alone; how to switch is printed instead.
+if systemctl is-enabled ly@tty2.service >/dev/null 2>&1; then
+	info "Ly is the login screen"
+elif [[ -e /etc/systemd/system/display-manager.service ]]; then
+	dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
+	warn "the login screen is $dm, not Ly. To switch to Ly:"
+	warn "  sudo systemctl disable $dm && sudo systemctl disable getty@tty2 && sudo systemctl enable ly@tty2"
+else
+	info "turning on Ly as the login screen (on tty2, from the next boot)"
+	run sudo systemctl disable getty@tty2.service
+	run sudo systemctl enable ly@tty2.service
 fi
 
 if (( DEBLOAT )); then

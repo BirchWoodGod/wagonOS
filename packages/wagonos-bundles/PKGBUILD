@@ -3,27 +3,33 @@
 pkgbase=wagonos-bundles
 pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-handheld)
 pkgver=1.0.0
-pkgrel=4
-arch=('any')
+pkgrel=5
+# x86_64 = Manjaro PCs. aarch64 = Apple Silicon Macs on Asahi (Arch Linux ARM), where some
+# apps don't exist: there Steam comes from the asahi-alarm repo (x86 Steam run through FEX),
+# and Chat (Discord) and Handheld (AMD handhelds) aren't built.
+arch=('x86_64' 'aarch64')
 license=('MIT')
 source=('touchegg.conf' '91_wagonos-handheld.gschema.override' 'wagon-osk')
 sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 package_wagonos-gaming() {
   pkgdesc="WagonOS Gaming: Steam, Lutris, Wine, Prism Launcher, gamemode, MangoHud, controllers"
-  depends=('steam' 'gamemode' 'lib32-gamemode' 'mangohud' 'goverlay' 'gamescope' 'lutris'
-           'wine' 'winetricks' 'protontricks' 'prismlauncher' 'game-devices-udev' 'python-evdev')
+  depends=('steam' 'gamemode' 'gamescope' 'lutris' 'winetricks' 'prismlauncher' 'python-evdev')
+  depends_x86_64=('lib32-gamemode' 'mangohud' 'goverlay' 'wine' 'protontricks' 'game-devices-udev')
 }
 package_wagonos-creator() {
   pkgdesc="WagonOS Creator: OBS Studio, GIMP, Shotcut, Audacity"
-  depends=('obs-studio' 'gimp' 'shotcut' 'audacity')
+  depends=('gimp' 'shotcut' 'audacity')
+  depends_x86_64=('obs-studio')
 }
 package_wagonos-dev() {
+  arch=('any')
   pkgdesc="WagonOS Developer: build tools, GitHub CLI, Node.js, virtual machines"
   depends=('base-devel' 'clang' 'lld' 'vulkan-headers' 'cmake' 'meson' 'ninja'
            'github-cli' 'nodejs' 'virt-manager' 'qemu-desktop')
 }
 package_wagonos-handheld() {
+  arch=('x86_64')
   pkgdesc="WagonOS Handheld: controller support, touch gestures, on-screen keyboard, power control, tilt sensor, Steam gaming mode"
   depends=('wagonos-gaming' 'inputplumber' 'ryzenadj' 'iio-sensor-proxy' 'gamescope'
            'onboard' 'touchegg')
@@ -33,6 +39,7 @@ package_wagonos-handheld() {
   install -Dm755 "${srcdir}/wagon-osk" "${pkgdir}/usr/bin/wagon-osk"
 }
 package_wagonos-chat() {
+  arch=('x86_64')
   pkgdesc="WagonOS Chat: Discord"
   depends=('discord')
 }

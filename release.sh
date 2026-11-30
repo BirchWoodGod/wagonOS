@@ -13,6 +13,8 @@ case "${1:-}" in
 repo)
 	cd "$HERE/repo"
 	[[ -f wagonos.db.tar.gz ]] || die "no package repo; run ./build-repo.sh"
+	# The "repo" release is for x86_64 PCs; a repo built on an ARM Mac must not replace it.
+	! compgen -G '*-aarch64.pkg.tar.zst' >/dev/null || die "this repo was built on ARM (aarch64); the repo release is for x86_64 PCs"
 	stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 	cp wagonos.db.tar.gz "$stage/wagonos.db"        # pacman asks for these exact names
 	cp wagonos.files.tar.gz "$stage/wagonos.files"
