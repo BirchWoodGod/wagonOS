@@ -46,7 +46,8 @@ screen() {
 	clear
 	printf '\n'
 	"$GUM" style --margin "0 2" --foreground 10 --bold "WagonOS"
-	if [[ -n "$STEP" ]]; then "$GUM" style --margin "0 2" --foreground 8 "$STEP"; fi
+	if [[ "$STEP" == Step* ]]; then "$GUM" style --margin "0 2" --foreground 8 "$STEP      Esc goes back"
+	elif [[ -n "$STEP" ]]; then "$GUM" style --margin "0 2" --foreground 8 "$STEP"; fi
 	printf '\n'
 	if [[ -n "${1:-}" ]]; then "$GUM" style --margin "0 2" --width 72 "$1"; printf '\n'; fi
 }
@@ -111,23 +112,26 @@ until online; do
 	if confirm --affirmative "Set up Wi-Fi" --negative "Try again" "No connection"; then nmtui-connect || true; else sleep 2; fi
 done
 
-# ------------------------------------------------------------------ keyboard
-STEP="Step 1 of 8  ·  Keyboard"
+# ------------------------------------------------------------------ the questions
+# Each step is a function: return 0 to go on, 1 to go back (Esc). Going back keeps your
+# earlier answers as the defaults. Nothing touches the disk until you press Install.
+keymap="" disk="" tz="" hostname="" username="" password="" sel=""
 layouts=("English (US)|us" "English (UK)|uk" "German|de" "French|fr" "Spanish|es" "Italian|it"
          "Portuguese|pt-latin1" "Brazilian|br-abnt2" "Swedish|se-lat6" "Norwegian|no-latin1"
          "Danish|dk-latin1" "Finnish|fi" "Polish|pl2" "Russian|ru" "Japanese|jp106")
-if (( AUTO )); then
-	keymap="${A[KEYMAP]:-us}"
-else
+step_keyboard() {
+	STEP="Step 1 of 8  ·  Keyboard"
+	if (( AUTO )); then keymap="${A[KEYMAP]:-us}"; return 0; fi
+	local l cur="English (US)" pick
+	for l in "${layouts[@]}"; do [[ "${l#*|}" == "$keymap" ]] && cur="${l%%|*}"; done
 	screen "Which keyboard layout do you use?"
-	pick="$(printf '%s\n' "${layouts[@]%%|*}" | choose --height 12)" || exit 0
+	pick="$(printf '%s\n' "${layouts[@]%%|*}" | choose --height 12 --selected "$cur")" || return 1
 	keymap=us
 	for l in "${layouts[@]}"; do [[ "${l%%|*}" == "$pick" ]] && keymap="${l#*|}"; done
-fi
-(( PREVIEW )) || loadkeys "$keymap" 2>/dev/null || true
+	(( PREVIEW )) || loadkeys "$keymap" 2>/dev/null || true
+	return 0
+}
 
-# ------------------------------------------------------------------ disk
-STEP="Step 2 of 8  ·  Disk"
 boot_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || echo /dev/null)" 2>/dev/null || true)"
 # Real disks only: no floppies, RAM/zram disks, CD drives, read-only or tiny (< 8 GB) devices,
 # and not the USB stick we booted from.
@@ -145,103 +149,125 @@ else
 	done < <(lsblk -dbpno NAME,SIZE,RO,MODEL,TYPE | awk '$NF == "disk" { $NF = ""; print }')
 fi
 (( ${#labels[@]} )) || die "no disk found to install on (needs at least 8 GB)"
-while :; do
-	if (( AUTO )); then disk="${A[DISK]:-}"; [[ -b "$disk" ]] || die "$disk is not a disk"; break; fi
-	screen "Install WagonOS on which disk?"
-	warn "Everything on the disk you pick will be erased."
-	printf '\n'
-	pick="$(printf '%s\n' "${labels[@]}" | choose --height 8)" || exit 0
-	disk="${disk_of[$pick]}"
-	(( PREVIEW )) || [[ -b "$disk" ]] || die "$disk is not a disk"
-	screen "Erase $(basename "$disk")?"
-	warn "All data on $disk will be erased. This can't be undone."
-	printf '\n'
-	note "Type $(basename "$disk") to confirm, then press Enter."
-	confirm_name="$(input --placeholder "")" || exit 0
-	[[ "$confirm_name" == "$(basename "$disk")" ]] && break
-	screen "Not confirmed."
-	note "You typed '$confirm_name', not '$(basename "$disk")'. Nothing was changed. Pick the disk again."
-	sleep 3
-done
-
-# ------------------------------------------------------------------ time zone
-STEP="Step 3 of 8  ·  Time zone"
-if (( AUTO )); then
-	tz="${A[TIMEZONE]:-UTC}"
-else
-	screen "Where are you? Type to search (a city or region), then press Enter."
-	tz="$(timedatectl list-timezones 2>/dev/null | grep -E '^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/|^UTC$' \
-		| "$GUM" filter --no-show-help --height 12 --placeholder "e.g. Chicago" --indicator.margin "0 0 0 2" --header "" --prompt "  › ")" || exit 0
-fi
-[[ -n "$tz" && -e "/usr/share/zoneinfo/$tz" ]] || die "unknown time zone '$tz'"
-
-# ------------------------------------------------------------------ names + password
-valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; }
-STEP="Step 4 of 8  ·  Computer name"
-while :; do
-	if (( AUTO )); then hostname="${A[HOSTNAME]:-wagonos}"; else
-		screen "What should this computer be called?"
-		hostname="$(input --value wagonos --placeholder "wagonos")" || exit 0
-	fi
-	[[ "$hostname" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] && break
-	(( AUTO )) && die "bad hostname in answers"
-	note "Use letters, numbers and '-' only."; sleep 2
-done
-STEP="Step 5 of 8  ·  Your account"
-while :; do
-	if (( AUTO )); then username="${A[USERNAME]:-}"; else
-		screen "Pick a username."
-		note "Lowercase letters and numbers, no spaces."
+step_disk() {
+	STEP="Step 2 of 8  ·  Disk"
+	if (( AUTO )); then disk="${A[DISK]:-}"; [[ -b "$disk" ]] || die "$disk is not a disk"; return 0; fi
+	local pick confirm_name
+	while :; do
+		screen "Install WagonOS on which disk?"
+		warn "Everything on the disk you pick will be erased."
 		printf '\n'
-		username="$(input --placeholder "name")" || exit 0
-	fi
-	valid_name "$username" && [[ "$username" != root ]] && break
-	(( AUTO )) && die "bad username in answers"
-	note "Use lowercase letters, numbers, '-' and '_', starting with a letter."; sleep 2
-done
-STEP="Step 6 of 8  ·  Password"
-while :; do
-	if (( AUTO )); then password="${A[PASSWORD]:-}"; [[ -n "$password" ]] || die "no password in answers"; break; fi
-	screen "Choose a password for $username."
-	note "You'll also use it for admin tasks (sudo)."
-	printf '\n'
-	password="$(input --password --placeholder "password")" || exit 0
-	password2="$(input --password --placeholder "type it again")" || exit 0
-	[[ -n "$password" && "$password" == "$password2" ]] && break
-	note "The passwords were empty or didn't match. Try again."; sleep 2
-done
+		pick="$(printf '%s\n' "${labels[@]}" | choose --height 8)" || return 1
+		disk="${disk_of[$pick]}"
+		(( PREVIEW )) || [[ -b "$disk" ]] || die "$disk is not a disk"
+		screen "Erase $(basename "$disk")?"
+		warn "All data on $disk will be erased. This can't be undone."
+		printf '\n'
+		note "Type $(basename "$disk") to confirm, then press Enter."
+		confirm_name="$(input --placeholder "")" || continue        # Esc: pick the disk again
+		[[ "$confirm_name" == "$(basename "$disk")" ]] && return 0
+		screen "Not confirmed."
+		note "You typed '$confirm_name', not '$(basename "$disk")'. Nothing was changed. Pick the disk again."
+		sleep 3
+	done
+}
 
-# ------------------------------------------------------------------ bundles
-STEP="Step 7 of 8  ·  Extras"
+step_timezone() {
+	STEP="Step 3 of 8  ·  Time zone"
+	if (( AUTO )); then tz="${A[TIMEZONE]:-UTC}"; else
+		screen "Where are you? Type to search (a city or region), then press Enter."
+		tz="$(timedatectl list-timezones 2>/dev/null | grep -E '^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/|^UTC$' \
+			| "$GUM" filter --no-show-help --height 12 --placeholder "e.g. Chicago" --indicator.margin "0 0 0 2" --header "" --prompt "  › ")" || return 1
+	fi
+	[[ -n "$tz" && -e "/usr/share/zoneinfo/$tz" ]] || die "unknown time zone '$tz'"
+}
+
+valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; }
+step_hostname() {
+	STEP="Step 4 of 8  ·  Computer name"
+	while :; do
+		if (( AUTO )); then hostname="${A[HOSTNAME]:-wagonos}"; else
+			screen "What should this computer be called?"
+			hostname="$(input --value "${hostname:-wagonos}" --placeholder "wagonos")" || return 1
+		fi
+		[[ "$hostname" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] && return 0
+		(( AUTO )) && die "bad hostname in answers"
+		note "Use letters, numbers and '-' only."; sleep 2
+	done
+}
+step_user() {
+	STEP="Step 5 of 8  ·  Your account"
+	while :; do
+		if (( AUTO )); then username="${A[USERNAME]:-}"; else
+			screen "Pick a username."
+			note "Lowercase letters and numbers, no spaces."
+			printf '\n'
+			username="$(input --value "$username" --placeholder "name")" || return 1
+		fi
+		valid_name "$username" && [[ "$username" != root ]] && return 0
+		(( AUTO )) && die "bad username in answers"
+		note "Use lowercase letters, numbers, '-' and '_', starting with a letter."; sleep 2
+	done
+}
+step_password() {
+	STEP="Step 6 of 8  ·  Password"
+	if (( AUTO )); then password="${A[PASSWORD]:-}"; [[ -n "$password" ]] || die "no password in answers"; return 0; fi
+	local password2
+	while :; do
+		screen "Choose a password for $username."
+		note "You'll also use it for admin tasks (sudo)."
+		printf '\n'
+		password="$(input --password --placeholder "password")" || return 1
+		password2="$(input --password --placeholder "type it again")" || continue   # Esc: start the password over
+		[[ -n "$password" && "$password" == "$password2" ]] && return 0
+		note "The passwords were empty or didn't match. Try again."; sleep 2
+	done
+}
+
 # no commas in these: gum's --selected takes a comma-separated list
 names=("Gaming · Steam · Lutris · Wine · Prism Launcher · MangoHud|wagonos-gaming"
        "Handheld · controller · power · tilt · Steam gaming mode|wagonos-handheld"
        "Creator · OBS Studio · GIMP · Shotcut · Audacity|wagonos-creator"
        "Developer · build tools · GitHub CLI · Node.js · VMs|wagonos-dev"
        "Chat · Discord|wagonos-chat")
-if (( AUTO )); then
-	read -r -a bundles <<< "${A[BUNDLES]:-}"
-else
-	# handhelds (AYANEO, GPD, Steam Deck, ROG Ally, Legion Go, ...) get Handheld pre-selected
-	vendor="$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | tr '\n' ' ')"
-	pre="${names[0]%%|*}"
-	[[ "$vendor" =~ (AYANEO|AYA\ NEO|AYN|GPD|ONE-NETBOOK|ONEXPLAYER|Valve|Jupiter|Galileo|ROG\ Ally|RC71L|RC72L|Legion\ Go|83E1) ]] && pre+=",${names[1]%%|*}"
-	screen "Anything extra? Press x to pick or unpick, Enter to continue."
-	note "You can add or remove these later with:  wagon install wagonos-gaming"
-	printf '\n'
-	sel="$(printf '%s\n' "${names[@]%%|*}" | choose --no-limit --selected "$pre" --height 8)" || exit 0
-	bundles=()
-	while IFS= read -r line; do
-		for n in "${names[@]}"; do [[ -n "$line" && "${n%%|*}" == "$line" ]] && bundles+=("${n#*|}"); done
-	done <<< "$sel"
-fi
-clean=(); for b in "${bundles[@]}"; do [[ -n "$b" ]] && clean+=("$b"); done; bundles=("${clean[@]}")
-for b in "${bundles[@]}"; do [[ "$b" =~ ^wagonos-(gaming|creator|dev|chat|handheld)$ ]] || die "unknown bundle $b"; done
+# handhelds (AYANEO, GPD, Steam Deck, ROG Ally, Legion Go, ...) get Handheld pre-selected
+vendor="$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | tr '\n' ' ')"
+pre="${names[0]%%|*}"
+[[ "$vendor" =~ (AYANEO|AYA\ NEO|AYN|GPD|ONE-NETBOOK|ONEXPLAYER|Valve|Jupiter|Galileo|ROG\ Ally|RC71L|RC72L|Legion\ Go|83E1) ]] && pre+=",${names[1]%%|*}"
+bundles=()
+step_extras() {
+	STEP="Step 7 of 8  ·  Extras"
+	local line n b clean=() presel=()
+	if (( AUTO )); then
+		read -r -a bundles <<< "${A[BUNDLES]:-}"
+	else
+		screen "Anything extra? Press x to pick or unpick, Enter to continue."
+		note "You can add or remove these later with:  wagon install wagonos-gaming"
+		printf '\n'
+		# coming back: keep what you picked last time (even if that was nothing)
+		if [[ -n "${sel+x}" && "${sel_done:-0}" == 1 ]]; then
+			[[ -n "$sel" ]] && presel=(--selected "$(paste -sd, <<< "$sel")")
+		else
+			presel=(--selected "$pre")
+		fi
+		sel="$(printf '%s\n' "${names[@]%%|*}" | choose --no-limit "${presel[@]}" --height 8)" || return 1
+		sel_done=1
+		bundles=()
+		while IFS= read -r line; do
+			for n in "${names[@]}"; do [[ -n "$line" && "${n%%|*}" == "$line" ]] && bundles+=("${n#*|}"); done
+		done <<< "$sel"
+	fi
+	for b in "${bundles[@]}"; do [[ -n "$b" ]] && clean+=("$b"); done; bundles=("${clean[@]}")
+	for b in "${bundles[@]}"; do [[ "$b" =~ ^wagonos-(gaming|creator|dev|chat|handheld)$ ]] || die "unknown bundle $b"; done
+	return 0
+}
 
 uefi=0; [[ -d /sys/firmware/efi ]] && uefi=1
-STEP="Step 8 of 8  ·  Summary"
-if (( ! AUTO )); then
-	extras="none"; (( ${#bundles[@]} )) && extras="$(printf '%s ' "${bundles[@]#wagonos-}")"
+step_summary() {
+	STEP="Step 8 of 8  ·  Summary"
+	(( AUTO )) && return 0
+	local extras="none"
+	(( ${#bundles[@]} )) && extras="$(printf '%s ' "${bundles[@]#wagonos-}")"
 	screen "Ready to install."
 	"$GUM" style --margin "0 2" --padding "1 2" --border rounded --border-foreground 2 \
 		"Disk         $disk   (will be erased)" \
@@ -252,9 +278,20 @@ if (( ! AUTO )); then
 		"User         $username" \
 		"Extras       $extras"
 	printf '\n'
-	confirm --affirmative "Install" --negative "Cancel" --default=false "Install WagonOS now?" \
-		|| { clear; echo "Cancelled. Nothing was changed."; exit 0; }
-fi
+	confirm --affirmative "Install" --negative "Back" --default=false "Install WagonOS now?"
+}
+
+STEPS=(step_keyboard step_disk step_timezone step_hostname step_user step_password step_extras step_summary)
+i=0
+while (( i < ${#STEPS[@]} )); do
+	if "${STEPS[i]}"; then
+		i=$((i + 1))
+	elif (( i == 0 )); then
+		clear; echo "Type  wagon-install  to start the installer again."; exit 0
+	else
+		i=$((i - 1))
+	fi
+done
 
 # ------------------------------------------------------------------ install
 serial() { (( AUTO )) && [[ -w /dev/ttyS0 ]] && echo "$*" > /dev/ttyS0 || true; }   # test mode: progress for the VM log
