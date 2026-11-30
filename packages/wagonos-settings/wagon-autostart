@@ -8,6 +8,17 @@ command -v wagon-rotate >/dev/null 2>&1 && wagon-rotate
 
 running() { pgrep -u "$uid" -f "$1" >/dev/null 2>&1; }
 
+# Rotated screens (handhelds): once dwm is up, have it reload in place so the bar matches
+# the rotated screen (windows stay open; the same thing a WagonOS update does).
+if xrandr --prop 2>/dev/null | grep -Eq "panel orientation:.*(Side Up|Upside Down)"; then
+	(
+		for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -u "$uid" -x dwm >/dev/null 2>&1 && break; sleep 0.5; done
+		sleep 2
+		pkill -HUP -u "$uid" -x dwm
+		pkill -u "$uid" -x slstatus          # wagon-bar starts it again
+	) >/dev/null 2>&1 &
+fi
+
 # Downloads, Documents, Pictures, Music, Videos, ... (creates any that are missing)
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
 

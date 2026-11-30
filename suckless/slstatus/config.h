@@ -74,5 +74,6 @@ static const struct arg args[] = {
 	{ run_command,    "\004%s   ",    "wagon-status net" },   /* whichever connection is in use */
 	{ cpu_perc,       "\005CPU %s%%   ",  NULL },
 	{ ram_perc,       "RAM %s%%   ",  NULL },
+	{ run_command,    "%s",           "wagon-status bat" },   /* empty on desktops */
 	{ datetime,       "%s",           "%a %b %d  %I:%M %p" },
 };

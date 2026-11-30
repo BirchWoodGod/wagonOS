@@ -1,5 +1,5 @@
 #!/bin/bash
-# wagon-status music|bt|vol|net - one short line for the dwm bar (called by slstatus every second).
+# wagon-status music|bt|vol|net|bat - one short line for the dwm bar (called by slstatus every second).
 case "${1:-}" in
 	vol)
 		line="$(timeout 2 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || { echo "󰝟 --"; exit 0; }
@@ -56,5 +56,18 @@ case "${1:-}" in
 			echo "↓0B ↑0B"
 		fi
 		;;
-	*) echo "usage: wagon-status music|bt|vol|net" >&2; exit 2 ;;
+	bat)  # laptops and handhelds: battery level (nothing on desktops; mice/controllers ignored)
+		for b in /sys/class/power_supply/*; do
+			[[ -r "$b/type" && "$(<"$b/type")" == Battery && -r "$b/capacity" ]] || continue
+			[[ -r "$b/scope" && "$(<"$b/scope")" == Device ]] && continue
+			cap=$(<"$b/capacity") st=$(<"$b/status")
+			if [[ "$st" == Charging ]]; then icon="󰂄"
+			elif (( cap >= 90 )); then icon="󰁹"; elif (( cap >= 60 )); then icon="󰂀"
+			elif (( cap >= 30 )); then icon="󰁾"; elif (( cap >= 15 )); then icon="󰁻"; else icon="󰂃"; fi
+			echo "$icon $cap%   "
+			exit 0
+		done
+		echo ""
+		;;
+	*) echo "usage: wagon-status music|bt|vol|net|bat" >&2; exit 2 ;;
 esac
