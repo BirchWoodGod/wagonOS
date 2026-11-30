@@ -95,22 +95,40 @@ else
   PROMPT='%F{cyan}%~%f %# '
 fi
 
-# wagonfetch: its Game of Life keeps animating while you type; stop it when you run a
-# command, press Enter, clear the screen (Ctrl+L) or resize the terminal.
+# wagonfetch: its logo keeps animating while you type and between commands. It pauses
+# while a command runs; back at the prompt it resumes if the screen didn't scroll (the logo
+# is still where it was drawn), otherwise it stops. Also stops on Ctrl+L and resize.
 export WAGONFETCH_HOOKS=1
 _wagonfetch_stop() {
-  local f="${XDG_RUNTIME_DIR:-/tmp}/wagonfetch-$$.pid"
+  local f="${XDG_RUNTIME_DIR:-/tmp}/wagonfetch-$$.pid" pid
   [[ -r "$f" ]] || return 0
-  kill "$(<"$f")" 2>/dev/null
-  rm -f "$f" "$f.armed"
+  pid="$(<"$f")"
+  kill "$pid" 2>/dev/null; kill -CONT "$pid" 2>/dev/null   # a paused one only sees TERM once continued
+  rm -f "$f" "$f.row"
 }
-_wagonfetch_precmd() {   # the first prompt after wagonfetch arms it, the next one stops it
+_wagonfetch_pause() {
   local f="${XDG_RUNTIME_DIR:-/tmp}/wagonfetch-$$.pid"
+  [[ -r "$f" ]] && kill -STOP "$(<"$f")" 2>/dev/null
+  return 0
+}
+_wagonfetch_precmd() {
+  local f="${XDG_RUNTIME_DIR:-/tmp}/wagonfetch-$$.pid" pid reply row prev
   [[ -r "$f" ]] || return 0
-  if [[ -e "$f.armed" ]]; then _wagonfetch_stop; else : > "$f.armed"; fi
+  pid="$(<"$f")"
+  kill -0 "$pid" 2>/dev/null || { rm -f "$f" "$f.row"; return 0; }
+  # where is the cursor now? (the terminal answers ESC[row;colR)
+  print -n '\e[6n' > /dev/tty
+  IFS= read -rs -d R -t 1 reply < /dev/tty || { _wagonfetch_stop; return 0; }
+  row="${${reply#*\[}%%;*}"
+  prev="$(<"$f.row" 2>/dev/null)"
+  [[ "$row" == <-> ]] || { _wagonfetch_stop; return 0; }
+  # Scrolled (cursor on the last row) or cleared (cursor moved up): the logo isn't there anymore.
+  if (( row >= LINES || row < ${prev:-0} )); then _wagonfetch_stop; return 0; fi
+  print -r -- "$row" > "$f.row"
+  kill -CONT "$pid" 2>/dev/null
 }
 autoload -Uz add-zsh-hook
-add-zsh-hook preexec _wagonfetch_stop
+add-zsh-hook preexec _wagonfetch_pause
 add-zsh-hook precmd _wagonfetch_precmd
 add-zsh-hook zshexit _wagonfetch_stop
 TRAPWINCH() { _wagonfetch_stop }
