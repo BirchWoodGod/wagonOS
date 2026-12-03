@@ -125,6 +125,8 @@ static const char *colorname[] = {
 	"#555555",
 	"gray90", /* default foreground colour */
 	"black", /* default background colour */
+	"#2e2e2e", /* 260: foreground in light mode (WagonOS: wagon.mode) */
+	"#f7f7f7", /* 261: background in light mode */
 };
 
 

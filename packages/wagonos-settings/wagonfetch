@@ -2,9 +2,9 @@
 # wagonfetch - fastfetch with a live logo that matches your live wallpaper (colormix,
 # Game of Life, Matrix, Doom fire, starfield, rain, fireflies, black hole).
 #
-# In zsh (WagonOS shell) the animation keeps running while you type at the prompt and
-# stops as soon as you run a command, clear the screen or resize the terminal (or after
-# 5 minutes). Elsewhere it animates until you press a key. Plain fastfetch when the
+# In zsh (WagonOS shell) the animation keeps running while you type, pauses while a command
+# runs and carries on afterwards, until the screen scrolls, you clear it or resize the
+# terminal (or after 5 minutes). Elsewhere it animates until you press a key. Plain fastfetch when the
 # output isn't a terminal.
 #
 #   wagonfetch [colormix|life|matrix|doom|stars|rain|fireflies|blackhole] [fastfetch options]
@@ -154,10 +154,10 @@ if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
 			sleep 0.12
 		done
 		kill "$FX_PID" 2>/dev/null
-		rm -f "$pidfile" "$pidfile.armed"
+		rm -f "$pidfile" "$pidfile.row"
 	) &
 	printf '%s\n' "$!" > "$pidfile"
-	rm -f "$pidfile.armed"
+	rm -f "$pidfile.row"
 	disown 2>/dev/null || true
 	exit 0
 fi

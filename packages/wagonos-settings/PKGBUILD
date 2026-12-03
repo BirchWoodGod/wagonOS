@@ -10,7 +10,7 @@ depends=(
   # desktop
   'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xset' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
   'picom' 'dunst' 'libnotify' 'gnome-themes-extra' 'xdg-user-dirs' 'glib2' 'fuse2' 'libxtst' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
-  'wagonos-win7-icons' 'ttf-modeseven' 'elementary-xfce-icon-theme' 'noto-fonts' 'nwg-look' 'arandr'
+  'wagonos-win7-icons' 'ttf-modeseven' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
   'zsh-completions' 'oh-my-posh' 'fzf' 'zoxide' 'eza' 'bat' 'ttf-jetbrains-mono-nerd' 'fastfetch'

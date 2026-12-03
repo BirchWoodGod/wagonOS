@@ -1249,6 +1249,41 @@ wagonopacity(void)
 	XrmDestroyDatabase(db);
 }
 
+/* WagonOS: wagon.mode: light from ~/.config/wagonos/appearance.conf switches new
+ * terminals to dark text on a light background (colorname[260], [261]). */
+static void
+wagonmode(void)
+{
+	char path[1024], *type;
+	const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	XrmDatabase db;
+	XrmValue v;
+
+	if (xdg && *xdg)
+		snprintf(path, sizeof path, "%s/wagonos/appearance.conf", xdg);
+	else if (home && *home)
+		snprintf(path, sizeof path, "%s/.config/wagonos/appearance.conf", home);
+	else
+		return;
+	XrmInitialize();
+	db = XrmGetFileDatabase("/etc/xdg/wagonos/appearance.conf");
+	XrmCombineFileDatabase(path, &db, True);
+	if (!db)
+		return;
+	if (XrmGetResource(db, "wagon.mode", "wagon.mode", &type, &v) && v.addr && !strcmp(v.addr, "light")) {
+		defaultfg = 260;
+		defaultbg = 261;
+		defaultcs = 257;
+		defaultrcs = 256;
+		/* yellow and white are unreadable on a light background: darker shades */
+		colorname[3] = "#8a6d00";
+		colorname[7] = "#6b6b6b";
+		colorname[11] = "#a68400";
+		colorname[15] = "#3a3a3a";
+	}
+	XrmDestroyDatabase(db);
+}
+
 void
 xinit(int cols, int rows)
 {
@@ -2259,6 +2294,7 @@ run:
 	XSetLocaleModifiers("");
 	cols = MAX(cols, 1);
 	rows = MAX(rows, 1);
+	wagonmode();   /* before tnew: new cells take the default colours */
 	tnew(cols, rows);
 	xinit(cols, rows);
 	xsetenv();
