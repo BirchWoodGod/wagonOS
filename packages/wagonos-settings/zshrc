@@ -142,6 +142,38 @@ _wagon_clear_screen() { _wagonfetch_stop; zle clear-screen }
 zle -N _wagon_clear_screen
 bindkey '^L' _wagon_clear_screen
 
+# AI coding agents (claude, codex, gemini, aider, ...) run sandboxed: `wagon ai status`.
+# Their launchers sit in front of PATH (kept there even if ~/.zshrc prepends to PATH). Before
+# each prompt a quick check (no programs started) looks whether an agent appeared or went
+# away, e.g. after `npm i -g`, and only then runs `wagon-ai detect`.
+if [[ -z "${WAGON_AI_SANDBOX:-}" && -x ${WAGON_AI_BIN:=/usr/bin/wagon-ai} ]]; then
+  _wagon_ai_shims="${XDG_DATA_HOME:-$HOME/.local/share}/wagon/ai-sandbox/bin"
+  _wagon_ai_sys=${WAGON_AI_SYSBIN:-/var/lib/wagon/ai-sandbox/bin}
+  _wagon_ai_check="${XDG_CACHE_HOME:-$HOME/.cache}/wagon/ai-sandbox/check.zsh"
+  _wagon_ai_uptodate() {
+    [[ -r $_wagon_ai_check ]] || return 1
+    source $_wagon_ai_check 2>/dev/null || return 1
+    local f c d now=""
+    for f in $_wagon_ai_conf; do [[ $f -nt $_wagon_ai_check ]] && return 1; done
+    local -a dirs=(${path:#$_wagon_ai_shims}); dirs=(${dirs:#$_wagon_ai_sys} $_wagon_ai_extra)
+    for c in $_wagon_ai_cmds; do
+      for d in $dirs; do
+        [[ $d == /* && -f $d/$c && -x $d/$c ]] && { now+="$c=$d/$c;"; break; }
+      done
+    done
+    [[ $now == $_wagon_ai_seen ]]
+  }
+  _wagon_ai_precmd() {
+    _wagon_ai_uptodate || { $WAGON_AI_BIN detect --quiet 2>/dev/null; rehash; }
+    if [[ $path[1] != $_wagon_ai_shims ]]; then
+      local -a p=(${path:#$_wagon_ai_shims}); p=(${p:#$_wagon_ai_sys})
+      [[ -d $_wagon_ai_sys ]] && p=($_wagon_ai_sys $p)
+      path=($_wagon_ai_shims $p)
+    fi
+  }
+  add-zsh-hook precmd _wagon_ai_precmd
+fi
+
 [[ -r $_wagon_plug/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
   source $_wagon_plug/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 unset _wagon_plug _wagon_theme _wagon_theme_file _wagon_cfg

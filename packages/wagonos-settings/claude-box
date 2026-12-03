@@ -1,94 +1,14 @@
 #!/bin/bash
-# claude-box - run Claude Code (or a test shell) in a bubblewrap sandbox.
+# claude-box - kept for old habits. Claude Code (and Codex, Gemini, Aider, ...) now run
+# sandboxed whenever you type their name: see `wagon ai status`.
 #
-# Inside the box:
-#   - your real home folder is hidden; $HOME is a private folder kept in
-#     <workspace>/.claude-box/home (Claude's login and settings live there)
-#   - only the workspace (default ~/claude-workspace) is visible and writable
-#   - the rest of the system is read-only; /tmp is private
+#   claude-box [claude arguments...]   = claude ...
+#   claude-box --shell                 = wagon ai shell claude (a shell with Claude's rules)
 #
-# Usage: claude-box [claude arguments...]
-#        claude-box --shell            open a shell in the box instead (for testing)
-# Set WAGON_WORKSPACE to use a different workspace folder.
-set -euo pipefail
-
+# Unlike the old claude-box, the sandbox uses your real ~/.claude and lets Claude write to
+# the project you are in (the git repo, or this folder). Started from your home folder,
+# it goes to ~/claude-workspace (or $WAGON_WORKSPACE) like before.
 ws="${WAGON_WORKSPACE:-$HOME/claude-workspace}"
-if [[ ! -d "$ws" ]]; then
-	echo "claude-box: workspace '$ws' does not exist" >&2
-	exit 1
-fi
-ws="$(cd "$ws" && pwd -P)"
-case "$ws" in
-	"$HOME"|/|/home|/home/*/) echo "claude-box: refusing to use '$ws' as the workspace" >&2; exit 1 ;;
-esac
-
-boxhome="$ws/.claude-box/home"
-mkdir -p "$boxhome"
-
-# First run: offer to reuse your normal Claude login, so the box needs no setup.
-if [[ ! -e "$boxhome/.claude/.credentials.json" && -r "$HOME/.claude/.credentials.json" && -t 0 ]]; then
-	read -r -p "claude-box: copy your Claude login into the box so you don't have to log in again? [Y/n] " answer
-	if [[ ! "$answer" =~ ^[nN] ]]; then
-		mkdir -p "$boxhome/.claude"
-		chmod 700 "$boxhome/.claude"
-		install -m 600 "$HOME/.claude/.credentials.json" "$boxhome/.claude/.credentials.json"
-		if [[ -r "$HOME/.claude.json" && ! -e "$boxhome/.claude.json" ]]; then
-			# onboarding answers only (theme etc.), not your project history
-			python3 -I - "$HOME/.claude.json" "$boxhome/.claude.json" <<'PY'
-import json, sys
-src = json.load(open(sys.argv[1]))
-keep = {k: src[k] for k in ("hasCompletedOnboarding", "theme", "lastOnboardingVersion",
-                            "userID", "oauthAccount") if k in src}
-with open(sys.argv[2], "w") as f:
-    json.dump(keep, f)
-PY
-			chmod 600 "$boxhome/.claude.json"
-		fi
-	fi
-fi
-
-if [[ "${1:-}" == "--shell" ]]; then
-	shift
-	cmd=("${SHELL:-/bin/bash}" "$@")
-else
-	claude_path="$(command -v claude || true)"
-	if [[ -z "$claude_path" ]]; then
-		echo "claude-box: 'claude' is not installed" >&2
-		exit 1
-	fi
-	claude_real="$(readlink -f "$claude_path")"
-	cmd=("$claude_real" "$@")
-	# make `claude` callable inside the box too
-	mkdir -p "$boxhome/.local/bin"
-	ln -sfn "$claude_real" "$boxhome/.local/bin/claude"
-fi
-
-args=(
-	--ro-bind / /
-	--dev /dev
-	--proc /proc
-	--tmpfs /tmp
-	--tmpfs /home
-	--bind "$boxhome" "$HOME"
-	--bind "$ws" "$ws"
-	--setenv HOME "$HOME"
-	--setenv PATH "$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
-	--setenv DISABLE_AUTOUPDATER 1
-	--unshare-pid
-	--unshare-ipc
-	--die-with-parent
-)
-
-# The claude program itself (installed under ~/.local/share/claude) is shown read-only.
-if [[ -d "$HOME/.local/share/claude" ]]; then
-	args+=(--ro-bind "$HOME/.local/share/claude" "$HOME/.local/share/claude")
-fi
-
-# Start in the current folder if it is inside the workspace, else the workspace.
-dir="$ws"
-case "$PWD/" in
-	"$ws"/*) dir="$PWD" ;;
-esac
-args+=(--chdir "$dir")
-
-exec bwrap "${args[@]}" -- "${cmd[@]}"
+if [[ "$(pwd -P)" == "$(cd "$HOME" && pwd -P)" && -d "$ws" ]]; then cd "$ws" || exit 1; fi
+if [[ "${1:-}" == "--shell" ]]; then shift; exec wagon-ai shell claude "$@"; fi
+exec wagon-ai run claude "$@"

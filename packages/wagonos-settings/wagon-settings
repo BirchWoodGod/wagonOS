@@ -350,6 +350,87 @@ power_menu() {
 	esac
 }
 
+# ------------------------------------------------------------ AI coding agents (wagon ai)
+wai() { ${WAGON_AI:-wagon-ai} "$@"; }
+ai_menu() {
+	local lines=() line choice id name inst sb net wr
+	while :; do
+		mapfile -t lines < <(wai list 2>/dev/null)
+		choice="$( {
+			for line in "${lines[@]}"; do
+				IFS=$'\t' read -r id name inst sb net wr <<< "$line"
+				printf '%-14s %s  (sandbox %s, network %s)\n' "$id" "$name" "$sb" "$net"
+			done
+			echo "All agents"
+			echo "Show what each agent may do (terminal)"
+		} | menu -p "AI coding agents: they run sandboxed when you type their name")" || return 0
+		case "$choice" in
+			"All agents") ai_all_menu ;;
+			"Show what"*) in_term sh -c 'wagon-ai status; printf "\nPress Enter to close"; read _' ; return 0 ;;
+			"") return 0 ;;
+			*) ai_agent_menu "${choice%% *}" ;;
+		esac
+	done
+}
+ai_agent_menu() {   # agent id
+	local id=$1 line name inst sb net wr choice
+	while :; do
+		line="$(wai list | awk -F'\t' -v id="$id" '$1 == id')"
+		[[ -n "$line" ]] || return 0
+		IFS=$'\t' read -r _ name inst sb net wr <<< "$line"
+		local flip_sb=off flip_net=off
+		[[ "$sb" == off ]] && flip_sb=on
+		[[ "$net" == off ]] && flip_net=on
+		choice="$(printf '%s\n' "Sandbox: $sb (turn $flip_sb)" "Network: $net (turn $flip_net)" \
+			"Folders it may also write to" "Show its rules (terminal)" | menu -p "$name")" || return 0
+		case "$choice" in
+			"Sandbox:"*)
+				if [[ "$flip_sb" == off ]]; then
+					printf '%s\n' "No, keep the sandbox" "Yes, give $name full access to my account" \
+						| menu -p "Really run $name without a sandbox?" | grep -q '^Yes' || continue
+				fi
+				wai set "$id" sandbox "$flip_sb" >/dev/null ;;
+			"Network:"*) wai set "$id" network "$flip_net" >/dev/null ;;
+			"Folders"*)  ai_writable_menu "$id" "$name" ;;
+			"Show its rules"*) in_term sh -c "wagon-ai status $id; printf '\nPress Enter to close'; read _"; return 0 ;;
+			*) return 0 ;;
+		esac
+	done
+}
+ai_writable_menu() {   # agent-id|all name
+	local id=$1 name=$2 cur choice p
+	while :; do
+		if [[ "$id" == all ]]; then
+			cur="$(sed -n '/^\[all\]/,/^\[/s/^writable *= *//p' "${XDG_CONFIG_HOME:-$HOME/.config}/wagon/ai-sandbox/settings.conf" 2>/dev/null)"
+		else
+			cur="$(wai list | awk -F'\t' -v id="$id" '$1 == id {print $6}')"
+		fi
+		choice="$( { for p in $cur; do echo "Remove $p"; done; echo "Add a folder..."; } \
+			| menu -p "$name may also write to (besides the project and its own settings)")" || return 0
+		case "$choice" in
+			"Add a folder...")
+				p="$(: | menu -p "Folder (e.g. ~/shared-data), then Enter:")" || continue
+				[[ -n "$p" ]] || continue
+				p="${p/#\~/$HOME}"
+				wai allow "$id" "$p" >/dev/null 2>&1 || printf '%s\n' OK | menu -p "Can't use $p (it must be an existing folder inside your home)" >/dev/null ;;
+			"Remove "*) p="${choice#Remove }"; wai disallow "$id" "${p/#\~/$HOME}" >/dev/null ;;
+			*) return 0 ;;
+		esac
+	done
+}
+ai_all_menu() {
+	local choice
+	choice="$(printf '%s\n' "Network on for all agents" "Network off for all agents" \
+		"Sandbox on for all agents" "Folders all agents may also write to" \
+		| menu -p "All AI agents (an agent's own setting wins)")" || return 0
+	case "$choice" in
+		"Network on"*)  wai set all network on >/dev/null ;;
+		"Network off"*) wai set all network off >/dev/null ;;
+		"Sandbox on"*)  wai set all sandbox on >/dev/null ;;
+		"Folders"*)     ai_writable_menu all "Every agent" ;;
+	esac
+}
+
 # ------------------------------------------------------------ main menu
 dnd_label="Notifications: on (turn off)"
 [[ "$(dunstctl is-paused 2>/dev/null)" == true ]] && dnd_label="Notifications: off (turn on)"
@@ -360,6 +441,7 @@ items=(
 	"Sound"
 	"Displays"
 	"Launcher apps"
+	"AI coding agents"
 	"$dnd_label"
 	"Keyboard shortcuts"
 	"Update system"
@@ -373,6 +455,7 @@ case "$choice" in
 	"Sound")              launch wagon-audio ;;
 	"Displays")           launch arandr ;;
 	"Launcher apps")      launcher_menu ;;
+	"AI coding agents")   ai_menu ;;
 	"Notifications: "*)   notifications_toggle ;;
 	"Keyboard shortcuts") launch wagon-keys ;;
 	"Update system")      in_term wagon-update ;;

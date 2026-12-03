@@ -1,9 +1,10 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=35
+pkgrel=36
 install=wagonos-settings.install
-pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
+backup=('etc/wagon/ai-sandbox.conf')
+pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, AI agent sandbox, app list"
 arch=('any')
 license=('MIT')
 depends=(
@@ -30,13 +31,20 @@ source=('zshrc' 'wagon-pad' 'wagon-apps' '90_wagonos.gschema.override' 'wagon-au
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
-        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon'
+        'wagon-ai' 'ai-agents.conf' 'ai-sandbox.conf' 'wagon-ai-sandbox.hook')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
   install -Dm755 "${srcdir}/wagon-autostart"   "${pkgdir}/usr/bin/wagon-autostart"
   install -Dm755 "${srcdir}/claude-box"        "${pkgdir}/usr/bin/claude-box"
+  # AI coding agents run sandboxed (wagon ai status)
+  install -Dm755 "${srcdir}/wagon-ai"          "${pkgdir}/usr/bin/wagon-ai"
+  install -Dm644 "${srcdir}/ai-agents.conf"    "${pkgdir}/usr/share/wagonos/ai-agents.conf"
+  install -Dm644 "${srcdir}/ai-sandbox.conf"   "${pkgdir}/etc/wagon/ai-sandbox.conf"
+  install -dm755 "${pkgdir}/etc/wagon/ai-sandbox.d"
+  install -Dm644 "${srcdir}/wagon-ai-sandbox.hook" "${pkgdir}/usr/share/libalpm/hooks/90-wagon-ai-sandbox.hook"
   install -Dm755 "${srcdir}/wagon-settings"    "${pkgdir}/usr/bin/wagon-settings"
   install -Dm755 "${srcdir}/wagon-keys"        "${pkgdir}/usr/bin/wagon-keys"
   install -Dm755 "${srcdir}/wagonfetch"        "${pkgdir}/usr/bin/wagonfetch"

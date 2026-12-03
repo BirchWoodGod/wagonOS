@@ -6,5 +6,9 @@ _wagon_skel() {
 		[ -e "/etc/skel/$f" ] || cp -p "/usr/share/wagonos/skel/$f" "/etc/skel/$f"
 	done
 }
-post_install() { _wagon_skel; }
-post_upgrade() { _wagon_skel; }
+# AI coding agents already installed with pacman get their sandbox launchers now
+# (later installs: the pacman hook; installs in your home: the next shell prompt).
+_wagon_ai() { /usr/bin/wagon-ai detect --system --quiet >/dev/null 2>&1 || true; }
+post_install() { _wagon_skel; _wagon_ai; }
+post_upgrade() { _wagon_skel; _wagon_ai; }
+post_remove()  { rm -rf /var/lib/wagon/ai-sandbox; rmdir /var/lib/wagon 2>/dev/null || true; }

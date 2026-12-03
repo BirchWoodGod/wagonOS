@@ -22,6 +22,8 @@ fi
 # Downloads, Documents, Pictures, Music, Videos, ... (creates any that are missing)
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
 command -v wagon-apps >/dev/null 2>&1 && wagon-apps   # ~/Applications (AppImages)
+# AI coding agents (claude, codex, ...) installed since last time get their sandbox launchers
+command -v wagon-ai >/dev/null 2>&1 && { wagon-ai detect --quiet >/dev/null 2>&1 & }
 
 # Touchscreens (Handheld bundle): gestures, and the on-screen keyboard (pops up in text boxes)
 if command -v touchegg >/dev/null 2>&1 && ! pgrep -u "$uid" -x touchegg >/dev/null 2>&1; then
