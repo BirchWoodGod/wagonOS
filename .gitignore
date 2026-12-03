@@ -50,3 +50,10 @@ suckless/wallpapers/xblackhole/frames.h
 __pycache__/
 *.pyc
 *.orig
+suckless/wagon-touch/wagon-tscroll
+suckless/wagon-touch/wagon-idle
+suckless/wagon-touch/test-gesture
+packages/wagonos-desktop/wagon-tscroll
+packages/wagonos-desktop/wagon-idle
+tests/touch/uinput-touch
+tests/touch/evlog

@@ -1,0 +1,14 @@
+# Finds AI coding agents installed with pacman (or removed), so they run sandboxed
+# (package: wagonos-settings; see `wagon ai status`).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/bin/*
+Target = opt/*
+
+[Action]
+Description = Looking for AI coding agents to sandbox...
+When = PostTransaction
+Exec = /usr/bin/wagon-ai detect --system --quiet

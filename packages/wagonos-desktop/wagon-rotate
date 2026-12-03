@@ -1,7 +1,7 @@
 #!/bin/sh
 # wagon-rotate - turn sideways-mounted screens (handhelds like the AYANEO Flip, Steam Deck)
 # the right way up. The kernel knows each panel's mounting ("panel orientation"); X11
-# doesn't apply it by itself. Touchscreens are mapped to their screen too.
+# doesn't apply it by itself. Touchscreens and pens follow (wagon-touch).
 command -v xrandr >/dev/null 2>&1 || exit 0
 out=""
 xrandr --prop 2>/dev/null | while IFS= read -r line; do
@@ -16,13 +16,11 @@ xrandr --prop 2>/dev/null | while IFS= read -r line; do
 				*) continue ;;
 			esac
 			xrandr --output "$out" --rotate "$rot"
-			# touchscreens follow the rotated screen
-			if command -v xinput >/dev/null 2>&1; then
-				xinput list --name-only 2>/dev/null | grep -i touch | while IFS= read -r dev; do
-					xinput map-to-output "$dev" "$out" 2>/dev/null
-				done
-			fi
 			;;
 	esac
 done
+# the resolution, refresh rate and rotation you picked (wagon display) win over the defaults
+command -v wagon-display >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ] && wagon-display apply
+# touchscreens and pens follow the rotated screen (ones that show up later: wagon-touch watch)
+command -v wagon-touch >/dev/null 2>&1 && wagon-touch map
 exit 0

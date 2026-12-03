@@ -31,12 +31,14 @@ Screenshots from a virtual machine (`./iso/test-vm.sh showcase`).
 | | |
 |---|---|
 | Desktop | dwm with a clickable bar (music, Bluetooth, volume, battery), Ly login, live wallpapers, slock lock screen |
-| Settings | **Super+S**: appearance (dark/light, accent colour, fonts, borders, bar, cursor, transparency, wallpaper, login screen), network, Bluetooth, sound, displays, launcher apps, updates, power |
+| Settings | **Super+S**: appearance (dark/light, accent colour, fonts, borders, bar, cursor, transparency, wallpaper, login screen), network, Bluetooth, sound, displays, launcher apps, AI agent sandbox, updates, power |
 | Launcher | **Super+P**: only real apps (plus AppImages in `~/Applications`); type any command to run it |
 | Shortcuts | **Super+/** lists them all; **Super+V** volume, **Super+Shift+B** Bluetooth |
 | Terminal | st (scrollback, transparency) + zsh with oh-my-posh (`wagon-theme` to switch prompts) |
-| Apps | `wagon install/update/remove/search` for the repos **and** the AUR (you read each PKGBUILD first) |
-| Extras | `wagonfetch` (fastfetch with a live logo), `claude-box` (sandboxed Claude Code), `wagon-pad` (drive the desktop with a controller) |
+| Apps | `wagon install/update/remove/search/list` for the repos, AppImages **and** the AUR (you read each PKGBUILD first) |
+| AppImages | Drop one in `~/Applications` and it's in the launcher with its icon; new versions replace old ones, `wagon update` updates them, optional sandbox (`wagon apps`, Super+S -> AppImages) |
+| AI agents | Claude Code, Codex, Gemini CLI, Aider, opencode, Cursor, Goose, Amp, Copilot CLI, ... are found automatically and run in a sandbox when you type their name: they can write only to the project you're in and their own settings, can't read `~/.ssh`, passwords, browser profiles or other agents' logins, no sudo. `wagon ai status` shows the rules; Super+S → AI coding agents changes them |
+| Extras | `wagonfetch` (fastfetch with a live logo), `wagon-pad` (drive the desktop with a controller) |
 
 ## Installing
 

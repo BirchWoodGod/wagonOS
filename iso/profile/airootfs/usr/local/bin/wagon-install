@@ -19,6 +19,11 @@ ANSWERS=/sys/firmware/qemu_fw_cfg/by_name/opt/wagonos/answers/raw
 BASE_PKGS=(base linux618 linux-firmware amd-ucode intel-ucode mkinitcpio grub efibootmgr os-prober
            btrfs-progs dosfstools sudo manjaro-system manjaro-release manjaro-keyring archlinux-keyring
            pacman-mirrors mhwd mhwd-db networkmanager wagonos-settings)
+# laptops and handhelds (anything with a battery): power profiles for Super+S -> Power and battery
+for _b in /sys/class/power_supply/*; do
+	[[ -r "$_b/type" && "$(<"$_b/type")" == Battery && "$(cat "$_b/scope" 2>/dev/null)" != Device ]] \
+		&& { BASE_PKGS+=(power-profiles-daemon); break; }
+done
 
 GUM="${GUM:-gum}"
 PREVIEW="${WAGON_PREVIEW:-0}"

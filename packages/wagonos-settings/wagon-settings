@@ -350,6 +350,196 @@ power_menu() {
 	esac
 }
 
+# ------------------------------------------------------------ AI coding agents (wagon ai)
+wai() { ${WAGON_AI:-wagon-ai} "$@"; }
+ai_menu() {
+	local lines=() line choice id name inst sb net wr
+	while :; do
+		mapfile -t lines < <(wai list 2>/dev/null)
+		choice="$( {
+			for line in "${lines[@]}"; do
+				IFS=$'\t' read -r id name inst sb net wr <<< "$line"
+				printf '%-14s %s  (sandbox %s, network %s)\n' "$id" "$name" "$sb" "$net"
+			done
+			echo "All agents"
+			echo "Show what each agent may do (terminal)"
+		} | menu -p "AI coding agents: they run sandboxed when you type their name")" || return 0
+		case "$choice" in
+			"All agents") ai_all_menu ;;
+			"Show what"*) in_term sh -c 'wagon-ai status; printf "\nPress Enter to close"; read _' ; return 0 ;;
+			"") return 0 ;;
+			*) ai_agent_menu "${choice%% *}" ;;
+		esac
+	done
+}
+ai_agent_menu() {   # agent id
+	local id=$1 line name inst sb net wr choice
+	while :; do
+		line="$(wai list | awk -F'\t' -v id="$id" '$1 == id')"
+		[[ -n "$line" ]] || return 0
+		IFS=$'\t' read -r _ name inst sb net wr <<< "$line"
+		local flip_sb=off flip_net=off
+		[[ "$sb" == off ]] && flip_sb=on
+		[[ "$net" == off ]] && flip_net=on
+		choice="$(printf '%s\n' "Sandbox: $sb (turn $flip_sb)" "Network: $net (turn $flip_net)" \
+			"Folders it may also write to" "Show its rules (terminal)" | menu -p "$name")" || return 0
+		case "$choice" in
+			"Sandbox:"*)
+				if [[ "$flip_sb" == off ]]; then
+					printf '%s\n' "No, keep the sandbox" "Yes, give $name full access to my account" \
+						| menu -p "Really run $name without a sandbox?" | grep -q '^Yes' || continue
+				fi
+				wai set "$id" sandbox "$flip_sb" >/dev/null ;;
+			"Network:"*) wai set "$id" network "$flip_net" >/dev/null ;;
+			"Folders"*)  ai_writable_menu "$id" "$name" ;;
+			"Show its rules"*) in_term sh -c "wagon-ai status $id; printf '\nPress Enter to close'; read _"; return 0 ;;
+			*) return 0 ;;
+		esac
+	done
+}
+ai_writable_menu() {   # agent-id|all name
+	local id=$1 name=$2 cur choice p
+	while :; do
+		if [[ "$id" == all ]]; then
+			cur="$(sed -n '/^\[all\]/,/^\[/s/^writable *= *//p' "${XDG_CONFIG_HOME:-$HOME/.config}/wagon/ai-sandbox/settings.conf" 2>/dev/null)"
+		else
+			cur="$(wai list | awk -F'\t' -v id="$id" '$1 == id {print $6}')"
+		fi
+		choice="$( { for p in $cur; do echo "Remove $p"; done; echo "Add a folder..."; } \
+			| menu -p "$name may also write to (besides the project and its own settings)")" || return 0
+		case "$choice" in
+			"Add a folder...")
+				p="$(: | menu -p "Folder (e.g. ~/shared-data), then Enter:")" || continue
+				[[ -n "$p" ]] || continue
+				p="${p/#\~/$HOME}"
+				wai allow "$id" "$p" >/dev/null 2>&1 || printf '%s\n' OK | menu -p "Can't use $p (it must be an existing folder inside your home)" >/dev/null ;;
+			"Remove "*) p="${choice#Remove }"; wai disallow "$id" "${p/#\~/$HOME}" >/dev/null ;;
+			*) return 0 ;;
+		esac
+	done
+}
+ai_all_menu() {
+	local choice
+	choice="$(printf '%s\n' "Network on for all agents" "Network off for all agents" \
+		"Sandbox on for all agents" "Folders all agents may also write to" \
+		| menu -p "All AI agents (an agent's own setting wins)")" || return 0
+	case "$choice" in
+		"Network on"*)  wai set all network on >/dev/null ;;
+		"Network off"*) wai set all network off >/dev/null ;;
+		"Sandbox on"*)  wai set all sandbox on >/dev/null ;;
+		"Folders"*)     ai_writable_menu all "Every agent" ;;
+	esac
+}
+
+# ------------------------------------------------------------ screens (wagon-display)
+displays_menu() {
+	local choice
+	choice="$(printf '%s\n' "Resolution, refresh rate, rotation" "Arrange several screens (arandr)" \
+		| menu -p "Displays")" || return 0
+	case "$choice" in
+		"Resolution"*) ${WAGON_DISPLAY:-wagon-display} ;;   # asks to keep each change for 15 s
+		"Arrange"*)    launch arandr ;;
+	esac
+}
+
+# ------------------------------------------------------------ touch scrolling (wagon-tscroll)
+# One-finger drags scroll (instead of selecting text) in apps that don't do touch themselves;
+# GTK apps, Firefox and Chromium scroll on their own. Settings: ~/.config/wagonos/touch.conf.
+touch_conf="$conf_dir/touch.conf"
+touch_get() { local v; v="$(sed -n "s/^$1:[[:space:]]*//p" "$touch_conf" 2>/dev/null | tail -n1)"; printf '%s' "${v:-$2}"; }
+touch_set() {
+	mkdir -p "$conf_dir"; touch "$touch_conf"
+	local tmp; tmp="$(mktemp "$conf_dir/.touch.XXXXXX")" || return 1
+	grep -v "^$1:" "$touch_conf" > "$tmp"
+	printf '%s: %s\n' "$1" "$2" >> "$tmp"
+	mv -f "$tmp" "$touch_conf"
+}
+touch_reload() {   # the daemon re-reads its settings on SIGHUP; start it if it isn't running
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "touch_reload" >> "$WAGON_TEST"; return 0; }
+	if pgrep -u "$(id -u)" -x wagon-tscroll >/dev/null 2>&1; then pkill -HUP -u "$(id -u)" -x wagon-tscroll
+	elif command -v wagon-tscroll >/dev/null 2>&1; then launch wagon-tscroll
+	fi
+	return 0
+}
+has_touchscreen() {
+	if command -v wagon-tscroll >/dev/null 2>&1; then wagon-tscroll --check 2>/dev/null
+	else xinput list --name-only 2>/dev/null | grep -qi touch; fi
+}
+touchscroll_menu() {
+	local choice on nat speed kin lp
+	flip() { [[ "$1" == on ]] && echo off || echo on; }
+	while :; do
+		on="$(touch_get scroll on)" nat="$(touch_get natural on)" speed="$(touch_get speed 100)"
+		kin="$(touch_get kinetic on)" lp="$(touch_get longpress on)"
+		choice="$(printf '%s\n' \
+			"Touch scrolling: $on" \
+			"Scroll direction: $([[ "$nat" == on ]] && echo "natural (content follows your finger)" || echo "traditional (like a scroll bar)")" \
+			"Scroll speed: $speed%" \
+			"Kinetic scrolling (keeps going after a flick): $kin" \
+			"Long press = right click: $lp" \
+			| menu -p "Touch screen (pick to change, Esc when done)")" || return 0
+		case "$choice" in
+			"Touch scrolling:"*)  touch_set scroll "$(flip "$on")" ;;
+			"Scroll direction:"*) touch_set natural "$(flip "$nat")" ;;
+			"Scroll speed:"*)
+				choice="$(printf '%s\n' 50% 75% 100% 150% 200% 300% | menu -p "Scroll speed (now: $speed%)")" || continue
+				[[ "$choice" =~ ^[0-9]+%$ ]] && touch_set speed "${choice%\%}" ;;
+			"Kinetic scrolling"*) touch_set kinetic "$(flip "$kin")" ;;
+			"Long press"*)        touch_set longpress "$(flip "$lp")" ;;
+			*) return 0 ;;
+		esac
+		touch_reload
+	done
+}
+
+# ------------------------------------------------------------ AppImages (~/Applications, wagon apps)
+wapps() { ${WAGON_APPS:-wagon-apps} "$@"; }
+appimages_menu() {
+	local lines=() line id name ver path sb upd state choice label
+	declare -A pick=()
+	while :; do
+		mapfile -t lines < <(wapps list --tsv 2>/dev/null)
+		pick=()
+		choice="$( {
+			for line in "${lines[@]}"; do
+				IFS=$'\t' read -r id name ver path sb upd state <<< "$line"
+				label="$(printf '%-28s %-12s%s%s' "$name" "$ver" "$([[ $sb == on ]] && echo '  sandboxed')" "$([[ $state == older ]] && echo '  (older version)')")"
+				printf '%s\n' "$label"
+			done
+			echo "Open the Applications folder"
+			echo "Update all AppImages (terminal)"
+			echo "Find AppImages to install (terminal)"
+		} | menu -p "AppImages: put them in ~/Applications and they show up in the launcher")" || return 0
+		case "$choice" in
+			"Open the Applications folder") mkdir -p "$HOME/Applications"; launch thunar "$HOME/Applications"; return 0 ;;
+			"Update all AppImages"*) in_term sh -c 'wagon-apps update; printf "\nPress Enter to close"; read _'; return 0 ;;
+			"Find AppImages"*) in_term sh -c 'printf "Search the AppImage catalog for: "; read t; [ -n "$t" ] && wagon-apps search "$t" && printf "\nInstall one with: wagon install NAME\n"; exec zsh -i'; return 0 ;;
+			"") return 0 ;;
+		esac
+		for line in "${lines[@]}"; do
+			IFS=$'\t' read -r id name ver path sb upd state <<< "$line"
+			[[ "$choice" == "$(printf '%-28s %-12s' "$name" "$ver")"* ]] && { appimage_menu "$path" "$name" "$sb" "$upd"; break; }
+		done
+	done
+}
+appimage_menu() {   # path name sandbox(on|off) update-kind(-|zsync|...)
+	local path=$1 name=$2 sb=$3 upd=$4 choice items=("Run $name")
+	if [[ $sb == on ]]; then items+=("Sandbox: on (turn off)"); else items+=("Sandbox: off (turn on: home read-only except Downloads)"); fi
+	[[ $upd != - ]] && items+=("Check for a new version (terminal)")
+	items+=("Show in the Applications folder" "Remove $name")
+	choice="$(printf '%s\n' "${items[@]}" | menu -p "$name")" || return 0
+	case "$choice" in
+		"Run "*)         launch wagon-apps run "$path" ;;
+		"Sandbox: on"*)  wapps sandbox "$path" off >/dev/null ;;
+		"Sandbox: off"*) wapps sandbox "$path" on >/dev/null ;;
+		"Check for"*)    in_term sh -c 'wagon-apps update "$1"; printf "\nPress Enter to close"; read _' sh "$path" ;;
+		"Show in"*)      launch thunar "$(dirname "$path")" ;;
+		"Remove "*)
+			[[ "$(printf '%s\n' "No, keep it" "Yes, delete ${path##*/}" | menu -p "Delete $name?")" == Yes* ]] \
+				&& wapps remove --yes "$path" >/dev/null ;;
+	esac
+}
+
 # ------------------------------------------------------------ main menu
 dnd_label="Notifications: on (turn off)"
 [[ "$(dunstctl is-paused 2>/dev/null)" == true ]] && dnd_label="Notifications: off (turn on)"
@@ -360,22 +550,30 @@ items=(
 	"Sound"
 	"Displays"
 	"Launcher apps"
+	"AppImages"
+	"AI coding agents"
 	"$dnd_label"
 	"Keyboard shortcuts"
 	"Update system"
+	"Power and battery"
 	"Power"
 )
+has_touchscreen && items=("${items[@]:0:5}" "Touch screen" "${items[@]:5}")
 choice="$(printf '%s\n' "${items[@]}" | menu -p "WagonOS Settings")" || exit 0
 case "$choice" in
 	"Appearance")         appearance_menu ;;
 	"Network and Wi-Fi")  launch wagon-network ;;
 	"Bluetooth")          launch wagon-bluetooth ;;
 	"Sound")              launch wagon-audio ;;
-	"Displays")           launch arandr ;;
+	"Displays")           displays_menu ;;
 	"Launcher apps")      launcher_menu ;;
+	"AppImages")          appimages_menu ;;
+	"AI coding agents")   ai_menu ;;
 	"Notifications: "*)   notifications_toggle ;;
 	"Keyboard shortcuts") launch wagon-keys ;;
 	"Update system")      in_term wagon-update ;;
+	"Power and battery")  wagon-power menu ;;
+	"Touch screen")       touchscroll_menu ;;
 	"Power")              power_menu ;;
 esac
 exit 0

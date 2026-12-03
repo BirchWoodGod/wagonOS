@@ -1,0 +1,10 @@
+[Unit]
+Description=WagonOS Applications folder: AppImages in ~/Applications show up in the app launcher
+
+[Service]
+ExecStart=/usr/bin/wagon-apps watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

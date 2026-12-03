@@ -1,0 +1,803 @@
+#!/usr/bin/python3 -I
+"""wagon ai - AI coding agents (Claude Code, Codex, Gemini, Aider, ...) run sandboxed.
+
+WagonOS finds the agents you install and puts a small launcher ("shim") for each in front
+of your PATH, so typing `claude`, `codex`, `gemini`, ... starts it in a bubblewrap sandbox:
+
+  - it can write only to the project (the git repo you're in, or this folder) and to its
+    own settings folders; the rest of your home folder is read-only
+  - secrets are hidden: ~/.ssh, ~/.gnupg, browser profiles, password stores, cloud and
+    GitHub logins, other agents' logins, .env files outside the project
+  - no sudo, a private /tmp, no access to your desktop session (D-Bus, keyring, X11)
+  - network on (agents need their APIs); switchable
+
+  wagon ai status [agent]           the agents found and the rules they get here
+  wagon ai run <agent> [args...]    run one (the same as typing its name)
+  wagon ai run --unsandboxed <agent> [args...]
+                                    run it with full access to your account (careful!)
+  wagon ai shell <agent>            a shell with that agent's rules, to try them out
+  wagon ai detect                   look for agents again (also happens on its own)
+  wagon ai set <agent|all> sandbox|network|display on|off
+  wagon ai set <agent|all> home read-only|hidden
+  wagon ai allow <agent|all> <path>     let it write to <path> too
+  wagon ai disallow <agent|all> <path>  undo that
+
+Rules: /etc/wagon/ai-sandbox.conf, /etc/wagon/ai-sandbox.d/*.conf, then
+~/.config/wagon/ai-sandbox/*.conf (`wagon ai set` writes settings.conf there).
+Known agents: /usr/share/wagonos/ai-agents.conf.
+"""
+import configparser
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import sys
+import time
+
+SELF = os.path.realpath(__file__)
+ENV = os.environ
+HOME = ENV.get("HOME") or os.path.expanduser("~")
+UID = os.getuid()
+AGENTS_FILE = ENV.get("WAGON_AI_AGENTS_FILE", "/usr/share/wagonos/ai-agents.conf")
+ETC = ENV.get("WAGON_AI_ETC", "/etc/wagon")
+SYS_SHIMS = ENV.get("WAGON_AI_SYSBIN", "/var/lib/wagon/ai-sandbox/bin")
+CONF_HOME = ENV.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+DATA_HOME = ENV.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share")
+CACHE_HOME = ENV.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache")
+USER_CONF = os.path.join(CONF_HOME, "wagon/ai-sandbox")
+USER_SETTINGS = os.path.join(USER_CONF, "settings.conf")
+SHIMS = os.path.join(DATA_HOME, "wagon/ai-sandbox/bin")
+PRIVATE = os.path.join(DATA_HOME, "wagon/ai-sandbox/agents")
+CACHE = os.path.join(CACHE_HOME, "wagon/ai-sandbox")
+MARKER = "# wagon-ai-shim"
+
+LIST_KEYS = ("writable", "readable", "hide", "show")
+BOOL_KEYS = ("sandbox", "network", "display", "protect_git", "hide_env_files")
+AGENT_KEYS = ("name", "command", "config", "env", "seed")
+SKIP_SCAN = {"node_modules", ".git", ".cache", ".local", ".npm", ".cargo", ".rustup", ".nvm",
+             ".wine", ".steam", "Steam", ".var", ".mozilla", "venv", ".venv", "__pycache__",
+             "target", "build", "dist", ".pnpm-store", "go", ".gradle", ".m2", "snap"}
+
+C_RED, C_YEL, C_DIM, C_B, C_0 = "\033[1;31m", "\033[1;33m", "\033[2m", "\033[1m", "\033[0m"
+if not sys.stderr.isatty():
+    C_RED = C_YEL = C_DIM = C_B = C_0 = ""
+
+
+def die(msg, code=1):
+    print(f"{C_RED}wagon ai:{C_0} {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def warn(msg):
+    print(f"{C_YEL}wagon ai:{C_0} {msg}", file=sys.stderr)
+
+
+def expand(p):
+    return os.path.normpath(os.path.expandvars(os.path.expanduser(p))) if p else p
+
+
+def tilde(p):
+    return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + "/") else p
+
+
+def split(v):
+    try:
+        return shlex.split(v or "", comments=False)
+    except ValueError:
+        return (v or "").split()
+
+
+def truthy(v):
+    return str(v).strip().lower() in ("on", "yes", "true", "1")
+
+
+def inside(p, root):
+    """p is root or below it"""
+    return p == root or p.startswith(root.rstrip("/") + "/")
+
+
+# ------------------------------------------------------------------ config files
+def read_ini(path):
+    cp = configparser.ConfigParser(interpolation=None, strict=False,
+                                   inline_comment_prefixes=("#",), empty_lines_in_values=False)
+    try:
+        with open(path) as f:
+            cp.read_file(f, path)
+    except FileNotFoundError:
+        return []
+    except (OSError, configparser.Error) as e:
+        warn(f"skipping {path}: {e}")
+        return []
+    return [(s, dict(cp[s])) for s in cp.sections()]
+
+
+def rule_files():
+    files = [os.path.join(ETC, "ai-sandbox.conf")]
+    files += sorted(glob.glob(os.path.join(ETC, "ai-sandbox.d", "*.conf")))
+    files += sorted(glob.glob(os.path.join(USER_CONF, "*.conf")))
+    return files
+
+
+def watched_files():
+    """what the shell's quick check compares against its cache (dirs: files added/removed)"""
+    return [AGENTS_FILE, os.path.join(ETC, "ai-sandbox.conf"), os.path.join(ETC, "ai-sandbox.d"),
+            USER_CONF] + rule_files()[1:]
+
+
+class Setup:
+    """the known agents and every rule section, in the order they apply"""
+
+    def __init__(self):
+        self.agents = {}          # id -> dict(name, command[], config[], env{}, seed[])
+        self.search = []
+        self.defaults = {}
+        self.sections = []        # (kind, target, values): kind all|agent|project
+        for sec, vals in read_ini(AGENTS_FILE):
+            if sec == "search":
+                self.search = split(vals.get("paths"))
+            elif sec == "defaults":
+                self.defaults = vals
+            else:
+                self._agent(sec, vals)
+        for f in rule_files():
+            for sec, vals in read_ini(f):
+                words = sec.split(None, 1)
+                if sec == "all":
+                    self.sections.append(("all", None, vals))
+                elif words[0] == "agent" and len(words) == 2:
+                    aid = words[1].strip()
+                    if any(k in vals for k in AGENT_KEYS):
+                        self._agent(aid, vals)
+                    self.sections.append(("agent", aid, vals))
+                elif words[0] == "project" and len(words) == 2:
+                    self.sections.append(("project", expand(words[1].strip()), vals))
+                else:
+                    warn(f"{f}: unknown section [{sec}] (use [all], [agent NAME] or [project PATH])")
+
+    def _agent(self, aid, vals):
+        a = self.agents.setdefault(aid, {"id": aid, "name": aid, "command": [], "config": [],
+                                         "env": {}, "seed": []})
+        if "name" in vals:
+            a["name"] = vals["name"]
+        if "command" in vals:
+            a["command"] = split(vals["command"])
+        a["config"] += [c for c in split(vals.get("config")) if c not in a["config"]]
+        for kv in split(vals.get("env")):
+            k, _, v = kv.partition("=")
+            if k:
+                a["env"][k] = expand(v) if v.startswith("~") else v
+        for s in split(vals.get("seed")):
+            src, _, dst = s.partition(":")
+            if src and dst:
+                a["seed"].append((expand(src), expand(dst)))
+
+    def commands(self):
+        out = []
+        for a in self.agents.values():
+            out += [(c, a["id"]) for c in a["command"]]
+        return out
+
+    def agent_for(self, name):
+        if name in self.agents:
+            return self.agents[name]
+        for c, aid in self.commands():
+            if c == name:
+                return self.agents[aid]
+        return None
+
+    def rules(self, aid, project):
+        r = {k: "" for k in ("sandbox", "network", "home", "display", "protect_git", "hide_env_files")}
+        r.update({k: [] for k in LIST_KEYS})
+        r["from"] = []
+
+        def apply(vals):
+            for k, v in vals.items():
+                if k in LIST_KEYS:
+                    r[k] += [expand(p) for p in split(v)]
+                elif k in r:
+                    r[k] = v.strip()
+
+        apply(self.defaults)
+        for kind, target, vals in self.sections:
+            if kind == "all":
+                apply(vals)
+        for kind, target, vals in self.sections:
+            if kind == "agent" and target == aid:
+                apply(vals)
+        proj = [(t, v) for kind, t, v in self.sections
+                if kind == "project" and project and inside(project, os.path.realpath(t))]
+        for t, vals in sorted(proj, key=lambda tv: len(tv[0])):
+            apply(vals)
+            r["from"].append(t)
+        for k in BOOL_KEYS:
+            r[k] = truthy(r[k] or "off")
+        r["home"] = "hidden" if r["home"].lower() == "hidden" else "read-only"
+        return r
+
+
+# ------------------------------------------------------------------ finding agents
+def is_shim(path):
+    try:
+        with open(path, "rb") as f:
+            return MARKER.encode() in f.read(256)
+    except OSError:
+        return False
+
+
+def search_dirs(setup, system=False):
+    shims = {os.path.normpath(SHIMS), os.path.normpath(SYS_SHIMS)}
+    extra = []
+    for p in setup.search:
+        if system and p.startswith("~"):
+            continue
+        extra += sorted(glob.glob(expand(p))) if any(ch in p for ch in "*?[") else [expand(p)]
+    if system:
+        path = []
+    else:
+        path = [d for d in ENV.get("PATH", "").split(":") if d.startswith("/")]
+    dirs, extra_only = [], []
+    for d in path:
+        if os.path.normpath(d) not in shims:
+            dirs.append(d)
+    for d in extra:
+        if os.path.normpath(d) not in shims:
+            extra_only.append(d)
+    return dirs, extra_only
+
+
+def find_command(cmd, dirs):
+    for d in dirs:
+        p = os.path.join(d, cmd)
+        if os.path.isfile(p) and os.access(p, os.X_OK) and not is_shim(p):
+            return p
+    return None
+
+
+def write_if_changed(path, text, mode=0o644):
+    try:
+        with open(path) as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    tmp = f"{path}.tmp{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def detect(system=False, quiet=False):
+    setup = Setup()
+    dirs, extra = search_dirs(setup, system)
+    found, seen = {}, ""
+    for cmd, aid in setup.commands():
+        p = find_command(cmd, dirs + extra)
+        if p:
+            found[cmd] = {"agent": aid, "path": p, "real": os.path.realpath(p)}
+            seen += f"{cmd}={p};"
+    shim_dir = SYS_SHIMS if system else SHIMS
+    os.makedirs(shim_dir, exist_ok=True)
+    for cmd in found:
+        write_if_changed(os.path.join(shim_dir, cmd),
+                         f"#!/bin/sh\n{MARKER}: generated by `wagon ai detect`, runs {cmd} in its sandbox.\n"
+                         f"exec {shlex.quote(SELF)} run --shim {shlex.quote(cmd)} \"$@\"\n", 0o755)
+    for name in os.listdir(shim_dir):
+        p = os.path.join(shim_dir, name)
+        if name not in found and is_shim(p):
+            os.unlink(p)
+    if not system:
+        os.makedirs(CACHE, exist_ok=True)
+        write_if_changed(os.path.join(CACHE, "detected.json"), json.dumps(found, indent=1) + "\n")
+        q = lambda xs: " ".join(shlex.quote(x) for x in xs)
+        write_if_changed(os.path.join(CACHE, "check.zsh"),
+                         "# written by wagon ai detect; /etc/zsh/zshrc compares $PATH against it\n"
+                         f"_wagon_ai_cmds=({q([c for c, _ in setup.commands()])})\n"
+                         f"_wagon_ai_extra=({q(extra)})\n"
+                         f"_wagon_ai_conf=({q(watched_files())})\n"
+                         f"_wagon_ai_seen={shlex.quote(seen)}\n")
+        os.utime(os.path.join(CACHE, "check.zsh"))
+    if not quiet:
+        if found:
+            for cmd, f in found.items():
+                print(f"found {setup.agents[f['agent']]['name']} ({cmd}): {tilde(f['path'])}")
+        else:
+            print("no AI coding agents found")
+    return setup, found
+
+
+# ------------------------------------------------------------------ the sandbox
+def find_project(cwd):
+    """(writable project folder or None, why)"""
+    def unsafe(p):
+        return p == "/" or inside(HOME, p) or p in ("/home", "/usr", "/etc", "/var", "/opt", "/boot")
+    d = cwd
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            if not unsafe(d):
+                return d, "git repo"
+            break                      # e.g. a dotfiles repo in ~: use the folder you're in
+        if d == "/":
+            break
+        d = os.path.dirname(d)
+    if unsafe(cwd):
+        return None, f"{tilde(cwd)} is not a project folder"
+    return cwd, "folder"
+
+
+def git_dirs(project):
+    """(extra writable git dirs, paths kept read-only) for a repo, worktrees included"""
+    dotgit = os.path.join(project, ".git")
+    if os.path.isdir(dotgit):
+        return [], [os.path.join(dotgit, "hooks"), os.path.join(dotgit, "config")]
+    try:
+        with open(dotgit) as f:
+            line = f.read().strip()
+    except OSError:
+        return [], []
+    if not line.startswith("gitdir:"):
+        return [], []
+    gitdir = os.path.normpath(os.path.join(project, line[7:].strip()))
+    common = gitdir
+    try:
+        with open(os.path.join(gitdir, "commondir")) as f:
+            common = os.path.normpath(os.path.join(gitdir, f.read().strip()))
+    except OSError:
+        pass
+    rw = [d for d in {gitdir, common} if not inside(d, project)]
+    return rw, [os.path.join(common, "hooks"), os.path.join(common, "config"),
+                os.path.join(gitdir, "config.worktree")]
+
+
+def env_files(project):
+    """.env files in the home folder (cached for an hour, the scan stops after 2 s)"""
+    cache = os.path.join(CACHE, "env-files.json")
+    try:
+        if time.time() - os.path.getmtime(cache) < 3600:
+            with open(cache) as f:
+                found = json.load(f)
+            return [p for p in found if not inside(p, project or "\0")]
+    except (OSError, ValueError):
+        pass
+    found, deadline = [], time.monotonic() + 2.0
+    stack = [(HOME, 0)]
+    while stack and time.monotonic() < deadline:
+        d, depth = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    n = e.name
+                    if e.is_dir(follow_symlinks=False):
+                        if depth < 6 and n not in SKIP_SCAN:
+                            stack.append((e.path, depth + 1))
+                    elif (n == ".env" or n.startswith(".env.")) and not n.endswith(
+                            (".example", ".sample", ".template", ".dist")):
+                        found.append(e.path)
+        except OSError:
+            pass
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        write_if_changed(cache, json.dumps(found))
+    except OSError:
+        pass
+    return [p for p in found if not inside(p, project or "\0")]
+
+
+def resolve_real(setup, cmd):
+    dirs, extra = search_dirs(setup)
+    return find_command(cmd, dirs + extra)
+
+
+def plan(setup, agent, cwd, binary=None):
+    """everything about one sandboxed run: rules, mounts, env"""
+    project, why = find_project(cwd)
+    r = setup.rules(agent["id"], project)
+    own = [expand(c) for c in agent["config"]]
+    private = os.path.join(PRIVATE, agent["id"])
+    writable = []                                     # (path, is_dir_wanted)
+    for c, raw in zip(own, agent["config"]):
+        writable.append((c, raw.endswith("/")))
+    writable.append((private, True))
+    writable += [(p, None) for p in r["writable"]]
+    git_rw, git_ro = [], []
+    if project:
+        if r["protect_git"]:
+            git_rw, git_ro = git_dirs(project)
+        else:
+            git_rw, _ = git_dirs(project)
+        writable += [(p, None) for p in git_rw]
+        writable.append((project, True))
+    rw_paths = [p for p, _ in writable]
+
+    hide = list(r["hide"])
+    for other in setup.agents.values():               # other agents' logins
+        if other["id"] != agent["id"]:
+            hide += [expand(c) for c in other["config"]] + [s for pair in other["seed"] for s in pair]
+    if r["hide_env_files"]:
+        hide += env_files(project)
+    if not r["display"]:
+        xa = ENV.get("XAUTHORITY")
+        if xa and not inside(xa, f"/run/user/{UID}"):     # /run/user/UID is hidden as a whole
+            hide.append(xa)
+    shown = [expand(p) for p in r["show"]]
+    keep_visible = [binary, os.path.realpath(binary)] if binary else []
+    final_hide = []
+    for h in hide:
+        if any(inside(h, s) for s in shown):
+            continue
+        if any(inside(h, w) for w in rw_paths):       # writable wins over hidden
+            continue
+        if any(inside(b, h) for b in keep_visible if b):
+            continue
+        if h not in final_hide:
+            final_hide.append(h)
+
+    env = dict(ENV)
+    for k in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS",
+              "GNOME_KEYRING_CONTROL", "KRB5CCNAME"):
+        env.pop(k, None)
+    if not r["display"]:
+        for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+            env.pop(k, None)
+    shims = {os.path.normpath(SHIMS), os.path.normpath(SYS_SHIMS)}
+    env["PATH"] = ":".join(d for d in env.get("PATH", "/usr/bin").split(":")
+                           if os.path.normpath(d or ".") not in shims)
+    env.update(agent["env"])
+    env["XDG_CACHE_HOME"] = os.path.join(private, "cache")
+    env["npm_config_cache"] = os.path.join(private, "npm")
+    env["TMPDIR"] = "/tmp"
+    env["WAGON_AI_SANDBOX"] = agent["id"]
+    return {"agent": agent, "rules": r, "project": project, "why": why, "writable": writable,
+            "hide": final_hide, "git_ro": git_ro, "env": env, "private": private}
+
+
+def bwrap_args(p, cwd, binary=None):
+    r = p["rules"]
+    a = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+         "--tmpfs", "/tmp", "--tmpfs", "/dev/shm",
+         "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+         "--die-with-parent", "--cap-drop", "ALL"]
+    if not r["network"]:
+        a.append("--unshare-net")
+    try:
+        with open("/proc/sys/dev/tty/legacy_tiocsti") as f:
+            if f.read().strip() != "0":
+                a.append("--new-session")      # old kernels: no typing into your terminal
+    except OSError:
+        pass
+    run = f"/run/user/{UID}"
+    if os.path.isdir(run):
+        a += ["--tmpfs", run, "--chmod", "0700", run]  # D-Bus, keyring, gpg/ssh agents, systemd
+    if r["display"]:
+        if os.path.isdir("/tmp/.X11-unix"):
+            a += ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"]
+        xa = ENV.get("XAUTHORITY")
+        if xa and inside(xa, "/tmp") and os.path.exists(xa):
+            a += ["--ro-bind", xa, xa]
+        wl = ENV.get("WAYLAND_DISPLAY")
+        if wl and os.path.isdir(run):
+            sock = wl if wl.startswith("/") else os.path.join(run, wl)
+            if os.path.exists(sock):
+                a += ["--ro-bind", sock, sock]
+    home = os.path.realpath(HOME)
+    visible = []       # in hidden-home mode: what is shown inside home
+    if r["home"] == "hidden":
+        a += ["--tmpfs", home]
+        show = list(r["readable"]) + [os.path.join(home, x) for x in
+                                      (".local/bin", ".local/share/claude", ".local/share/pipx",
+                                       ".local/share/uv", ".npm-global", ".nvm", ".bun", ".cargo/bin",
+                                       ".rustup", ".volta", ".deno", ".opencode", ".amp")]
+        if binary:
+            show += [os.path.dirname(binary), os.path.dirname(os.path.realpath(binary))]
+            real = os.path.realpath(binary)       # an npm/pipx package: show its install folder
+            for marker in ("/node_modules/", "/venvs/", "/tools/", "/versions/"):
+                if marker in real:
+                    show.append(real.split(marker)[0] + marker.rstrip("/"))
+        for s in dict.fromkeys(show):
+            if os.path.exists(s):
+                s = os.path.realpath(s)
+                a += ["--ro-bind", s, s]
+                visible.append(s)
+        visible += [os.path.realpath(w) for w, _ in p["writable"]]
+    elif home.startswith("/home/"):
+        a += ["--tmpfs", "/home", "--ro-bind", home, home]   # other people's homes: gone
+    ro_later = []      # hidden folders turn read-only last, after binds inside them are made
+    for h in p["hide"]:
+        if not os.path.lexists(h):
+            continue
+        h = os.path.realpath(h)
+        if inside(h, run) or (r["home"] == "hidden" and inside(h, home)
+                              and not any(inside(h, v) for v in visible)):
+            continue                                  # not there anyway
+        if os.path.isdir(h):
+            a += ["--tmpfs", h]
+            ro_later.append(h)
+        elif os.path.exists(h):
+            a += ["--ro-bind", "/dev/null", h]
+    for path, want_dir in p["writable"]:
+        if want_dir and not os.path.exists(path):
+            try:
+                os.makedirs(path, mode=0o700, exist_ok=True)
+            except OSError as e:
+                warn(f"can't create {tilde(path)}: {e}")
+                continue
+        if not os.path.exists(path):
+            continue
+        rp = os.path.realpath(path)
+        a += ["--bind", rp, rp]
+    for g in p["git_ro"]:
+        if os.path.exists(g):
+            a += ["--ro-bind", g, g]
+        elif g.endswith("/hooks"):
+            a += ["--tmpfs", g]                       # no hooks folder yet: keep it empty
+            ro_later.append(g)
+    for h in ro_later:
+        a += ["--remount-ro", h]
+    a += ["--chdir", cwd]
+    return a
+
+
+def seed(agent):
+    for src, dst in agent["seed"]:
+        if os.path.isfile(src) and not os.path.lexists(dst):
+            os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+            shutil.copy2(src, dst)
+            os.chmod(dst, 0o600)
+
+
+def describe(p, binary=None, out=sys.stdout):
+    r, ag = p["rules"], p["agent"]
+    on = lambda b: "on" if b else "off"
+    print(f"{C_B}{ag['name']}{C_0} ({' '.join(ag['command'])})" +
+          (f"  {tilde(binary)}" if binary else "  not installed"), file=out)
+    if not r["sandbox"]:
+        print(f"  {C_YEL}sandbox OFF{C_0}: runs with full access to your account", file=out)
+        return
+    print(f"  sandbox on, network {on(r['network'])}, home {r['home']}, display {on(r['display'])}", file=out)
+    if p["project"]:
+        print(f"  project (writable): {tilde(p['project'])} ({p['why']})", file=out)
+    else:
+        print(f"  project: none - {p['why']}, so it can't change any files here", file=out)
+    w = [tilde(x) for x, _ in p["writable"] if x != p["project"]]
+    print(f"  also writable: {', '.join(w)}", file=out)
+    if p["git_ro"]:
+        print("  read-only: .git/hooks, .git/config", file=out)
+    hidden = [tilde(h) for h in p["hide"] if os.path.lexists(h)]
+    print(f"  hidden ({len(hidden)}): {', '.join(hidden[:12])}{' ...' if len(hidden) > 12 else ''}", file=out)
+    if r["from"]:
+        print(f"  project rules from: {', '.join(tilde(x) for x in r['from'])}", file=out)
+
+
+# ------------------------------------------------------------------ commands
+def cmd_run(args):
+    unsandboxed = shell = from_shim = False
+    while args and args[0].startswith("--"):
+        o = args.pop(0)
+        if o == "--unsandboxed":
+            unsandboxed = True
+        elif o == "--shim":
+            from_shim = True
+        elif o == "--shell":
+            shell = True
+        elif o == "--":
+            break
+        else:
+            die(f"unknown option {o}")
+    if not args:
+        die("usage: wagon ai run [--unsandboxed] <agent> [args...]")
+    name = args.pop(0)
+    setup = Setup()
+    agent = setup.agent_for(name)
+    if not agent:
+        die(f"'{name}' isn't a known AI agent (wagon ai status --all lists them)")
+    cmd = name if name in agent["command"] else agent["command"][0]
+    binary = resolve_real(setup, cmd)
+    if not binary and not shell:
+        if from_shim:
+            detect(quiet=True)          # it was uninstalled: drop the stale launcher
+        die(f"{cmd}: not installed", 127)
+    argv = ([ENV.get("SHELL") or "/bin/bash"] if shell else [binary]) + args
+    if ENV.get("WAGON_AI_SANDBOX"):     # already inside a sandbox: keep its rules
+        os.execv(argv[0], argv)
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        cwd = os.path.realpath(HOME)
+    p = plan(setup, agent, cwd, binary)
+    seed(agent)
+    if unsandboxed or not p["rules"]["sandbox"]:
+        env = dict(ENV)
+        env.update(agent["env"])
+        if unsandboxed:
+            print(f"{C_RED}!!! {agent['name']} runs WITHOUT the sandbox: it can read your SSH keys and "
+                  f"passwords, change any of your files and use sudo if you let it. !!!{C_0}",
+                  file=sys.stderr)
+        os.execve(argv[0], argv, env)
+    if not shutil.which("bwrap"):
+        die("bubblewrap (bwrap) isn't installed, so the agent can't be sandboxed. Install it "
+            "(sudo pacman -S bubblewrap) or run `wagon ai run --unsandboxed " + name + "`.")
+    try:
+        with open("/proc/sys/kernel/unprivileged_userns_clone") as f:
+            if f.read().strip() == "0":
+                die("this kernel doesn't allow sandboxes for normal users "
+                    "(kernel.unprivileged_userns_clone = 0)")
+    except OSError:
+        pass
+    if not p["project"]:
+        warn(f"{p['why']}: {agent['name']} can't change files here. cd into a project first.")
+    if shell:
+        print(f"{C_DIM}wagon ai: a shell with {agent['name']}'s sandbox rules; exit to leave{C_0}",
+              file=sys.stderr)
+    a = bwrap_args(p, cwd, binary) + ["--"] + argv
+    if ENV.get("WAGON_AI_DEBUG"):
+        print(shlex.join(a), file=sys.stderr)
+    os.execvpe("bwrap", a, p["env"])
+
+
+def cmd_status(args):
+    show_all = "--all" in args
+    args = [x for x in args if x != "--all"]
+    setup = Setup()
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        cwd = HOME
+    try:
+        with open(os.path.join(CACHE, "detected.json")) as f:
+            json.load(f)
+    except (OSError, ValueError):
+        detect(quiet=True)
+    if args:
+        agent = setup.agent_for(args[0]) or die(f"'{args[0]}' isn't a known AI agent")
+        b = resolve_real(setup, agent["command"][0])
+        describe(plan(setup, agent, cwd, b), b)
+        return
+    shown = 0
+    print(f"{C_B}AI coding agents{C_0} (they run sandboxed when you type their name)\n")
+    for agent in setup.agents.values():
+        b = None
+        for c in agent["command"]:
+            b = b or resolve_real(setup, c)
+        if not b and not show_all:
+            continue
+        describe(plan(setup, agent, cwd, b), b)
+        print()
+        shown += 1
+    if not shown:
+        print("None found. Install one (e.g. Claude Code, Codex, Gemini CLI, Aider) and it is "
+              "picked up the next time a terminal shows its prompt.\n")
+    print(f"{C_DIM}Rules: /etc/wagon/ai-sandbox.conf, ~/.config/wagon/ai-sandbox/*.conf  "
+          f"Known agents: wagon ai status --all{C_0}")
+
+
+def edit_user(fn):
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(USER_SETTINGS)
+    except configparser.Error as e:
+        die(f"{USER_SETTINGS}: {e}")
+    fn(cp)
+    os.makedirs(USER_CONF, exist_ok=True)
+    tmp = USER_SETTINGS + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("# WagonOS AI sandbox: your settings (written by `wagon ai set/allow` and WagonOS\n"
+                "# Settings). Sections: [all], [agent NAME], [project PATH]. See /etc/wagon/ai-sandbox.conf\n\n")
+        cp.write(f)
+    os.replace(tmp, USER_SETTINGS)
+
+
+def section_for(setup, who):
+    if who == "all":
+        return "all"
+    a = setup.agent_for(who) or die(f"'{who}' isn't a known AI agent (or use 'all')")
+    return f"agent {a['id']}"
+
+
+def cmd_set(args):
+    if len(args) != 3:
+        die("usage: wagon ai set <agent|all> sandbox|network|display|protect_git on|off  "
+            "or  wagon ai set <agent|all> home read-only|hidden")
+    who, key, val = args
+    sec = section_for(Setup(), who)
+    if key in BOOL_KEYS:
+        if val.lower() not in ("on", "off"):
+            die("use on or off")
+        val = val.lower()
+    elif key == "home":
+        if val not in ("read-only", "hidden"):
+            die("home is read-only or hidden")
+    else:
+        die(f"unknown setting {key}")
+
+    def fn(cp):
+        if not cp.has_section(sec):
+            cp.add_section(sec)
+        cp[sec][key] = val
+    edit_user(fn)
+    print(f"{who}: {key} {val}")
+
+
+def cmd_allow(args, add=True):
+    if len(args) != 2:
+        die(f"usage: wagon ai {'allow' if add else 'disallow'} <agent|all> <path>")
+    who, path = args
+    full = os.path.realpath(expand(path))
+    if add:
+        if full == "/" or inside(HOME, full) or full in ("/home", "/usr", "/etc"):
+            die(f"{tilde(full)} is too much: pick a folder inside your home")
+        if not os.path.exists(full):
+            die(f"{tilde(full)} doesn't exist")
+    sec = section_for(Setup(), who)
+
+    def fn(cp):
+        if not cp.has_section(sec):
+            cp.add_section(sec)
+        cur = split(cp[sec].get("writable", ""))
+        cur = [c for c in cur if os.path.realpath(expand(c)) != full]
+        if add:
+            cur.append(tilde(full))
+        cp[sec]["writable"] = " ".join(c if re.fullmatch(r"[\w@%+=:,./~-]+", c) else shlex.quote(c)
+                                       for c in cur)
+        if not cur:
+            cp.remove_option(sec, "writable")
+    edit_user(fn)
+    print(f"{who}: {'can' if add else 'can no longer'} write to {tilde(full)}")
+
+
+def cmd_list(args):
+    """machine-readable, for wagon-settings: id<TAB>name<TAB>installed<TAB>sandbox<TAB>network<TAB>writable"""
+    setup = Setup()
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        cwd = HOME
+    for agent in setup.agents.values():
+        b = None
+        for c in agent["command"]:
+            b = b or resolve_real(setup, c)
+        if not b and "--all" not in args:
+            continue
+        r = setup.rules(agent["id"], None)
+        print("\t".join([agent["id"], agent["name"], "1" if b else "0",
+                         "on" if r["sandbox"] else "off", "on" if r["network"] else "off",
+                         " ".join(tilde(w) for w in r["writable"])]))
+
+
+def main():
+    args = sys.argv[1:]
+    if os.geteuid() == 0 and args[:1] != ["detect"]:
+        die("run this as yourself, not as root")
+    cmd = args.pop(0) if args else "status"
+    if cmd == "run":
+        cmd_run(args)
+    elif cmd == "shell":
+        cmd_run(["--shell"] + args)
+    elif cmd == "status":
+        cmd_status(args)
+    elif cmd == "detect":
+        system = "--system" in args
+        if system and os.geteuid() != 0:
+            die("--system is for the pacman hook (runs as root)")
+        detect(system=system, quiet="--quiet" in args or "-q" in args)
+    elif cmd == "set":
+        cmd_set(args)
+    elif cmd == "allow":
+        cmd_allow(args, True)
+    elif cmd == "disallow":
+        cmd_allow(args, False)
+    elif cmd == "list":
+        cmd_list(args)
+    elif cmd in ("-h", "--help", "help"):
+        print(__doc__.strip())
+    else:
+        die(f"unknown command '{cmd}' (wagon ai help)")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

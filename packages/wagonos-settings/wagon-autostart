@@ -21,16 +21,39 @@ fi
 
 # Downloads, Documents, Pictures, Music, Videos, ... (creates any that are missing)
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
-command -v wagon-apps >/dev/null 2>&1 && wagon-apps   # ~/Applications (AppImages)
+# ~/Applications: AppImages put there show up in the launcher. The wagon-apps user service
+# watches the folder (and ~/Downloads, to offer moving new AppImages there).
+if command -v wagon-apps >/dev/null 2>&1; then
+	dbus-update-activation-environment --systemd DISPLAY XAUTHORITY >/dev/null 2>&1 \
+		|| systemctl --user import-environment DISPLAY XAUTHORITY >/dev/null 2>&1
+	systemctl --user start wagon-apps.service >/dev/null 2>&1 || { wagon-apps watch >/dev/null 2>&1 & }
+fi
+# AI coding agents (claude, codex, ...) installed since last time get their sandbox launchers
+command -v wagon-ai >/dev/null 2>&1 && { wagon-ai detect --quiet >/dev/null 2>&1 & }
 
 # Touchscreens (Handheld bundle): gestures, and the on-screen keyboard (pops up in text boxes)
 if command -v touchegg >/dev/null 2>&1 && ! pgrep -u "$uid" -x touchegg >/dev/null 2>&1; then
 	touchegg >/dev/null 2>&1 &
 fi
-if command -v onboard >/dev/null 2>&1 && xinput list --name-only 2>/dev/null | grep -qi touch \
-	&& ! pgrep -u "$uid" -x onboard >/dev/null 2>&1; then
-	onboard >/dev/null 2>&1 &
+# Touchscreens and pens follow the (rotated) built-in screen and Onboard starts once a
+# touchscreen is there. wagon-touch keeps watching: some panels show up late (AYANEO Flip: ~45 s).
+if command -v wagon-touch >/dev/null 2>&1; then
+	wagon-touch watch >/dev/null 2>&1 &
 fi
+
+# Touch scrolling: one-finger drags scroll (wheel events) in apps that don't handle touch
+# themselves (st, Qt apps, ...). Off/on and options: Super+S -> Touch screen.
+# wagon-touch watch (above) starts it once the touchscreen is there (late panels too), after
+# mapping it to the rotated screen; this is only for systems without wagon-touch.
+if ! command -v wagon-touch >/dev/null 2>&1 \
+	&& command -v wagon-tscroll >/dev/null 2>&1 && wagon-tscroll --check 2>/dev/null \
+	&& ! pgrep -u "$uid" -x wagon-tscroll >/dev/null 2>&1; then
+	wagon-tscroll >/dev/null 2>&1 &
+fi
+
+# Power settings (laptops, handhelds): screen off, dimming, sleep and low-battery timers.
+# Does nothing on desktops unless you changed something in Super+S -> Power and battery.
+command -v wagon-power >/dev/null 2>&1 && { wagon-power apply >/dev/null 2>&1 & }
 
 # Game controllers drive the desktop: hold Home + a button (wagon-pad --help)
 if command -v wagon-pad >/dev/null 2>&1 && python3 -c 'import evdev' 2>/dev/null && ! running 'wagon-pad'; then

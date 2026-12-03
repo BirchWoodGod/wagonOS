@@ -1,15 +1,16 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=35
+pkgrel=40
 install=wagonos-settings.install
-pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
+backup=('etc/wagon/ai-sandbox.conf')
+pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, AI agent sandbox, AppImages folder, app list"
 arch=('any')
 license=('MIT')
 depends=(
   # desktop
   'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xset' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
-  'picom' 'dunst' 'libnotify' 'gnome-themes-extra' 'xdg-user-dirs' 'glib2' 'fuse2' 'libxtst' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
+  'picom' 'dunst' 'libnotify' 'gnome-themes-extra' 'xdg-user-dirs' 'glib2' 'fuse2' 'fuse3' 'squashfs-tools' 'libxtst' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
   'wagonos-win7-icons' 'ttf-modeseven' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
@@ -25,18 +26,30 @@ depends=(
   'pipewire' 'pipewire-pulse' 'wireplumber' 'pavucontrol' 'playerctl' 'libpulse'
   'bluez' 'bluez-utils'
 )
+# power profiles on laptops and handhelds (the installer adds it when there's a battery)
+optdepends=('power-profiles-daemon: power profiles in Super+S -> Power and battery'
+            'ryzenadj: TDP control on AMD handhelds (Handheld bundle)')
 source=('zshrc' 'wagon-pad' 'wagon-apps' '90_wagonos.gschema.override' 'wagon-autostart' 'claude-box' 'gtk-settings.ini' 'wagon-settings' 'wagon-keys'
         'wagonfetch' 'wagonos-logo.txt' 'fastfetch.jsonc' 'journald-wagonos.conf'
         'wagon-audio' 'wagon-bluetooth' 'wagonos.omp.json' 'dunst-wagonos.conf'
         'wagon-dmenu' 'ly-set' 'org.wagonos.ly-set.policy' 'wagon-status' 'wagon-barclick'
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
-        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon'
+        'wagon-ai' 'ai-agents.conf' 'ai-sandbox.conf' 'wagon-ai-sandbox.hook'
+        'wagon-power' 'power-helper' 'org.wagonos.power.policy' 'wagonos-power.service' 'wagonos-power.sleep' '90-wagonos-power.rules' 'profile-wagonos-touch.sh'
+        'wagon-apps.service' 'wagonos-appimage-open.desktop')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
   install -Dm755 "${srcdir}/wagon-autostart"   "${pkgdir}/usr/bin/wagon-autostart"
   install -Dm755 "${srcdir}/claude-box"        "${pkgdir}/usr/bin/claude-box"
+  # AI coding agents run sandboxed (wagon ai status)
+  install -Dm755 "${srcdir}/wagon-ai"          "${pkgdir}/usr/bin/wagon-ai"
+  install -Dm644 "${srcdir}/ai-agents.conf"    "${pkgdir}/usr/share/wagonos/ai-agents.conf"
+  install -Dm644 "${srcdir}/ai-sandbox.conf"   "${pkgdir}/etc/wagon/ai-sandbox.conf"
+  install -dm755 "${pkgdir}/etc/wagon/ai-sandbox.d"
+  install -Dm644 "${srcdir}/wagon-ai-sandbox.hook" "${pkgdir}/usr/share/libalpm/hooks/90-wagon-ai-sandbox.hook"
   install -Dm755 "${srcdir}/wagon-settings"    "${pkgdir}/usr/bin/wagon-settings"
   install -Dm755 "${srcdir}/wagon-keys"        "${pkgdir}/usr/bin/wagon-keys"
   install -Dm755 "${srcdir}/wagonfetch"        "${pkgdir}/usr/bin/wagonfetch"
@@ -49,7 +62,11 @@ package() {
   install -Dm755 "${srcdir}/wagon-barclick"    "${pkgdir}/usr/bin/wagon-barclick"
   install -Dm644 "${srcdir}/picom-wagonos.conf" "${pkgdir}/etc/xdg/wagonos/picom.conf"
   install -Dm755 "${srcdir}/wagon-pad"         "${pkgdir}/usr/bin/wagon-pad"
+  # ~/Applications: AppImages show up in the launcher (watcher: wagon-apps user service,
+  # started by wagon-autostart); opening an AppImage elsewhere offers to move it there
   install -Dm755 "${srcdir}/wagon-apps"        "${pkgdir}/usr/bin/wagon-apps"
+  install -Dm644 "${srcdir}/wagon-apps.service" "${pkgdir}/usr/lib/systemd/user/wagon-apps.service"
+  install -Dm644 "${srcdir}/wagonos-appimage-open.desktop" "${pkgdir}/usr/share/applications/wagonos-appimage-open.desktop"
   install -Dm755 "${srcdir}/wagon-launcher"    "${pkgdir}/usr/bin/wagon-launcher"
   install -Dm644 "${srcdir}/launcher-hidden"   "${pkgdir}/usr/share/wagonos/launcher-hidden"
   install -Dm644 "${srcdir}/profile-wagonos.sh" "${pkgdir}/etc/profile.d/wagonos.sh"
@@ -72,4 +89,12 @@ package() {
   install -Dm644 "${srcdir}/90_wagonos.gschema.override" "${pkgdir}/usr/share/glib-2.0/schemas/90_wagonos.gschema.override"
   install -Dm644 "${srcdir}/gtk-settings.ini"  "${pkgdir}/etc/gtk-3.0/settings.ini"
   install -Dm644 "${srcdir}/gtk-settings.ini"  "${pkgdir}/etc/gtk-4.0/settings.ini"
+  # power settings: wagon power / Super+S -> Power and battery; the root half goes through polkit
+  install -Dm755 "${srcdir}/wagon-power"       "${pkgdir}/usr/bin/wagon-power"
+  install -Dm755 "${srcdir}/power-helper"      "${pkgdir}/usr/lib/wagonos/power-helper"
+  install -Dm644 "${srcdir}/org.wagonos.power.policy" "${pkgdir}/usr/share/polkit-1/actions/org.wagonos.power.policy"
+  install -Dm644 "${srcdir}/wagonos-power.service" "${pkgdir}/usr/lib/systemd/system/wagonos-power.service"
+  install -Dm755 "${srcdir}/wagonos-power.sleep" "${pkgdir}/usr/lib/systemd/system-sleep/wagonos-power"
+  install -Dm644 "${srcdir}/90-wagonos-power.rules" "${pkgdir}/usr/lib/udev/rules.d/90-wagonos-power.rules"
+  install -Dm644 "${srcdir}/profile-wagonos-touch.sh" "${pkgdir}/etc/profile.d/wagonos-touch.sh"
 }

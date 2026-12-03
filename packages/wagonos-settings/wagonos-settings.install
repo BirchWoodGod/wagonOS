@@ -5,6 +5,20 @@ _wagon_skel() {
 	for f in .xinitrc .zshrc; do
 		[ -e "/etc/skel/$f" ] || cp -p "/usr/share/wagonos/skel/$f" "/etc/skel/$f"
 	done
+	# Applications folder for AppImages (existing users get it at their next login)
+	mkdir -p /etc/skel/Applications
 }
-post_install() { _wagon_skel; }
-post_upgrade() { _wagon_skel; }
+# Power settings (charge limit, TDP) are set again at every boot; the service does nothing
+# until something is changed in Super+S -> Power and battery.
+_wagon_power() {
+	systemctl enable wagonos-power.service >/dev/null 2>&1 || true
+	# power profiles (installed on laptops/handhelds): start it on boot
+	[ -e /usr/lib/systemd/system/power-profiles-daemon.service ] && { systemctl enable power-profiles-daemon.service >/dev/null 2>&1 || true; }
+	return 0
+}
+# AI coding agents already installed with pacman get their sandbox launchers now
+# (later installs: the pacman hook; installs in your home: the next shell prompt).
+_wagon_ai() { /usr/bin/wagon-ai detect --system --quiet >/dev/null 2>&1 || true; }
+post_install() { _wagon_skel; _wagon_ai; _wagon_power; }
+post_upgrade() { _wagon_skel; _wagon_ai; _wagon_power; }
+post_remove()  { rm -rf /var/lib/wagon/ai-sandbox; rmdir /var/lib/wagon 2>/dev/null || true; rmdir /etc/skel/Applications 2>/dev/null || true; }

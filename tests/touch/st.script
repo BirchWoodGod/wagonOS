@@ -1,0 +1,5 @@
+wait 800
+mark st-scrollback
+drag 960 300 960 900 700
+wait 500
+mark end
