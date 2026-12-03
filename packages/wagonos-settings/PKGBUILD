@@ -1,7 +1,7 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=35
+pkgrel=37
 install=wagonos-settings.install
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, claude-box, app list"
 arch=('any')
