@@ -1195,6 +1195,28 @@ wagonfont(void)
 /* WagonOS: wagon.termopacity (percent, 50..100) from ~/.config/wagonos/appearance.conf.
  * Missing or invalid keeps st opaque. The -A command-line option still wins. */
 static int alpha_from_cmdline = 0;
+static int xw_argb = 0;   /* the window has an ARGB visual: opacity can change live */
+static volatile sig_atomic_t opacity_reload = 0;
+static void wagonopacity(void);
+
+static void
+sigusr1(int unused)
+{
+	(void)unused;
+	opacity_reload = 1;
+}
+
+/* SIGUSR1 (sent by wagon-settings): read wagon.termopacity again and repaint. */
+static void
+wagonopacityreload(void)
+{
+	opacity_reload = 0;
+	if (!xw_argb || alpha_from_cmdline)
+		return;
+	wagonopacity();
+	xloadcols();
+	redraw();
+}
 
 static void
 wagonopacity(void)
@@ -1246,10 +1268,20 @@ xinit(int cols, int rows)
 	if (!(opt_embed && (parent = strtol(opt_embed, NULL, 0))))
 		parent = root;
 
+	{	/* sigaction, not signal(): st builds as strict C99, where signal() resets the
+		 * handler after one delivery and the next SIGUSR1 would close the terminal */
+		struct sigaction sa = { 0 };
+		sa.sa_handler = sigusr1;
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGUSR1, &sa, NULL);
+	}
 	wagonopacity();
-	if (alpha < 1.0 && XMatchVisualInfo(xw.dpy, xw.scr, 32, TrueColor, &vis) != 0) {
+	/* WagonOS: take a 32-bit (ARGB) visual whenever the server has one, even when opaque,
+	 * so a later change of wagon.termopacity can apply live (SIGUSR1, see run()). */
+	if (XMatchVisualInfo(xw.dpy, xw.scr, 32, TrueColor, &vis) != 0) {
 		xw.vis = vis.visual;
 		xw.depth = vis.depth;
+		xw_argb = 1;
 	} else if (alpha < 1.0) {
 		XGetWindowAttributes(xw.dpy, parent, &attr);
 		xw.vis = attr.visual;
@@ -1270,7 +1302,7 @@ xinit(int cols, int rows)
 	xloadfonts(usedfont, 0);
 
 	/* colors */
-	if (alpha < 1.0)
+	if (xw_argb || alpha < 1.0)
 		xw.cmap = XCreateColormap(xw.dpy, parent, xw.vis, None);
 	else
 		xw.cmap = XDefaultColormap(xw.dpy, xw.scr);
@@ -2076,6 +2108,8 @@ run(void)
 		FD_SET(ttyfd, &rfd);
 		FD_SET(xfd, &rfd);
 
+		if (opacity_reload)
+			wagonopacityreload();
 		if (XPending(xw.dpy))
 			timeout = 0;  /* existing events might not set xfd */
 

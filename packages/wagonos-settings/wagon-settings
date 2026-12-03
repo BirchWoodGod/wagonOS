@@ -108,14 +108,26 @@ fetch_menu() {
 opacity_menu() {
 	local cur choice
 	cur="$(get wagon.termopacity 100)"
-	choice="$(printf '%s\n' "Off (solid)" "90%" "80%" "70%" "60%" | menu -p "Terminal transparency (now: $cur%, new terminals)")" || return 0
+	choice="$(printf '%s\n' "Off (solid)" "90%" "80%" "70%" "60%" | menu -p "Terminal transparency (now: $cur%)")" || return 0
 	case "$choice" in
 		"Off (solid)") set_conf wagon.termopacity 100 ;;
 		[0-9]*%)       set_conf wagon.termopacity "${choice%\%}" ;;
 		*) return 0 ;;
 	esac
-	[[ -n "${WAGON_TEST:-}" ]] && { echo "picom_sync" >> "$WAGON_TEST"; return 0; }
+	[[ -n "${WAGON_TEST:-}" ]] && { printf '%s\n' picom_sync st_reload >> "$WAGON_TEST"; return 0; }
 	picom_sync
+	st_reload
+}
+# Open terminals pick up the new transparency at once: st re-reads it on SIGUSR1.
+# Only terminals running the current /usr/bin/st get the signal: an st started before
+# an update (its binary shows as "(deleted)") has no handler, and SIGUSR1 would close it.
+st_reload() {
+	local pid exe
+	for pid in $(pgrep -u "$(id -u)" -x st); do
+		exe="$(readlink "/proc/$pid/exe" 2>/dev/null)" || continue
+		[[ "$exe" == /usr/bin/st ]] && kill -USR1 "$pid" 2>/dev/null
+	done
+	return 0
 }
 # Dark/light: GTK 3/4 settings files, the system colour scheme (Firefox, Discord, newer GTK
 # apps) and, through QT_QPA_PLATFORMTHEME=gtk3, Qt apps. Open apps change on restart.
