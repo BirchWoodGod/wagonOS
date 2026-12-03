@@ -1,0 +1,451 @@
+#!/bin/bash
+# wagon-power - power settings for laptops and handhelds (also: wagon power, Super+S -> Power and battery).
+#
+#   wagon power                    what's set now (battery, profile, TDP, screen, sleep, ...)
+#   wagon power menu               the settings menu
+#   wagon power profile [NAME]     power-saver | balanced | performance (power-profiles-daemon)
+#   wagon power tdp [WATTS|PRESET] AMD handhelds: CPU power limit. Presets: saver balanced
+#                                  performance max, or off (firmware default after a restart)
+#   wagon power charge-limit [N|off]   stop charging at N% (50-100) if the battery can
+#   wagon power brightness [N]     screen brightness in %
+#   wagon power set KEY VALUE      dim_after, dim_level, screen_off_bat, screen_off_ac,
+#                                  sleep_bat, sleep_ac (minutes, 0 = never), low_warn,
+#                                  low_action_at (%), low_action (suspend|hibernate|poweroff|nothing)
+#   wagon power lid ACTION [ACTION_ON_CHARGER]   suspend | hibernate | poweroff | ignore
+#   wagon power button ACTION      what the power button does
+#
+# Your own settings live in ~/.config/wagonos/power.conf (screen, sleep, low battery) and are
+# applied at login; the system ones (charge limit, TDP, lid, power button) in
+# /etc/wagonos/power.conf, applied at boot and after sleep, changed through a small checked
+# helper (/usr/lib/wagonos/power-helper, polkit) so nothing here needs sudo.
+set -uo pipefail
+
+# Test hooks: WAGON_POWER_SYS (instead of /sys), WAGON_POWER_HELPER (instead of
+# pkexec power-helper), WAGON_POWER_SYSCONF, WAGON_MENU (menu program), WAGON_TEST (a file:
+# commands that would change the live session are written there instead of run).
+SYS="${WAGON_POWER_SYS:-/sys}"
+SYSCONF="${WAGON_POWER_SYSCONF:-/etc/wagonos/power.conf}"
+HELPER=/usr/lib/wagonos/power-helper
+conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos"
+CONF="$conf_dir/power.conf"
+
+menu()   { if [[ -n "${WAGON_MENU:-}" ]]; then $WAGON_MENU "$@"; else wagon-dmenu -i -l 20 "$@"; fi; }
+msg()    { printf '%s\n' "OK" | menu -p "$*" >/dev/null; }
+x()      { if [[ -n "${WAGON_TEST:-}" ]]; then echo "$*" >> "$WAGON_TEST"; else "$@"; fi; }
+helper() {   # root changes; prints the helper's complaint on failure
+	local out rc
+	if [[ -n "${WAGON_POWER_HELPER:-}" ]]; then out="$($WAGON_POWER_HELPER "$@" 2>&1)"; rc=$?
+	else out="$(pkexec "$HELPER" "$@" 2>&1)"; rc=$?; fi
+	(( rc == 0 )) || { printf '%s\n' "${out:-could not change the setting}" | sed 's/^power-helper: //' | tail -n1 >&2; return 1; }
+}
+tdp_limits() { if [[ -n "${WAGON_POWER_HELPER:-}" ]]; then $WAGON_POWER_HELPER limits; else "$HELPER" limits; fi 2>/dev/null; }
+
+# ------------------------------------------------------------ settings files
+DEFAULTS=(dim_after=3 dim_level=30 screen_off_bat=5 screen_off_ac=15 sleep_bat=15 sleep_ac=0
+          low_warn=15 low_action_at=5 low_action=suspend)
+get() {   # key -> value (your file, else the default)
+	local v=""
+	v="$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n1)"
+	if [[ -z "$v" ]]; then
+		local d; for d in "${DEFAULTS[@]}"; do [[ "${d%%=*}" == "$1" ]] && v="${d#*=}"; done
+		# desktops (no battery): nothing turns off or sleeps unless you set it
+		if ! has_battery && [[ "$1" == screen_off_ac || "$1" == dim_after ]]; then v=0; fi
+	fi
+	printf '%s' "$v"
+}
+sysget() { sed -n "s/^$1=//p" "$SYSCONF" 2>/dev/null | tail -n1; }
+set_conf() {   # key value
+	mkdir -p "$conf_dir"
+	local tmp; tmp="$(mktemp "$conf_dir/.power.XXXXXX")" || return 1
+	grep -v "^$1=" "$CONF" 2>/dev/null > "$tmp"
+	printf '%s=%s\n' "$1" "$2" >> "$tmp"
+	mv -f "$tmp" "$CONF"
+}
+valid_user() {   # key value
+	case "$1" in
+		dim_after|screen_off_bat|screen_off_ac|sleep_bat|sleep_ac) [[ "$2" =~ ^[0-9]{1,3}$ ]] ;;
+		dim_level)      [[ "$2" =~ ^[0-9]{1,2}$ ]] && (( 10#$2 >= 5 )) ;;
+		low_warn|low_action_at) [[ "$2" =~ ^[0-9]{1,2}$ ]] && (( 10#$2 >= 1 )) ;;
+		low_action)     [[ "$2" =~ ^(suspend|hibernate|poweroff|nothing)$ ]] ;;
+		*) return 1 ;;
+	esac
+}
+
+# ------------------------------------------------------------ hardware
+batteries() {
+	local b
+	for b in "$SYS"/class/power_supply/*; do
+		[[ -r "$b/type" && "$(<"$b/type")" == Battery ]] || continue
+		[[ -r "$b/scope" && "$(<"$b/scope")" == Device ]] && continue   # mice, controllers
+		printf '%s\n' "$b"
+	done
+}
+has_battery() { [[ -n "$(batteries | head -n1)" ]]; }
+on_ac() {   # true on the charger, and on machines without a battery
+	local p
+	has_battery || return 0
+	for p in "$SYS"/class/power_supply/*; do
+		[[ -r "$p/type" && -r "$p/online" ]] || continue
+		case "$(<"$p/type")" in Mains|USB|USB_C|USB_PD) [[ "$(<"$p/online")" == 1 ]] && return 0 ;; esac
+	done
+	local b; b="$(batteries | head -n1)"
+	[[ "$(cat "$b/status" 2>/dev/null)" =~ ^(Charging|Full|Not\ charging)$ ]]
+}
+bat_pct() {   # average of all batteries
+	local b sum=0 n=0
+	while IFS= read -r b; do [[ -r "$b/capacity" ]] && { sum=$(( sum + $(<"$b/capacity") )); n=$(( n + 1 )); }; done < <(batteries)
+	(( n )) && echo $(( sum / n ))
+}
+# "54%, 2 h 13 min left" / "80%, charging, full in 40 min"
+bat_summary() {
+	local b pct st now full rate mins left=""
+	b="$(batteries | head -n1)"; [[ -n "$b" ]] || return 1
+	pct="$(bat_pct)"; st="$(cat "$b/status" 2>/dev/null)"
+	if [[ -r "$b/energy_now" && -r "$b/power_now" ]]; then
+		now=$(<"$b/energy_now") full=$(cat "$b/energy_full" 2>/dev/null || echo 0) rate=$(<"$b/power_now")
+	elif [[ -r "$b/charge_now" && -r "$b/current_now" ]]; then
+		now=$(<"$b/charge_now") full=$(cat "$b/charge_full" 2>/dev/null || echo 0) rate=$(<"$b/current_now")
+	else rate=0; fi
+	rate=${rate#-}
+	if (( rate > 0 )); then
+		if [[ "$st" == Discharging ]]; then mins=$(( now * 60 / rate ))
+		elif [[ "$st" == Charging ]] && (( full > now )); then mins=$(( (full - now) * 60 / rate ))
+		fi
+	fi
+	if [[ -n "${mins:-}" ]] && (( mins < 6000 )); then
+		if (( mins >= 60 )); then left="$(( mins / 60 )) h $(( mins % 60 )) min"; else left="$mins min"; fi
+	fi
+	case "$st" in
+		Discharging) echo "$pct%${left:+, $left left}" ;;
+		Charging)    echo "$pct%, charging${left:+, full in $left}" ;;
+		Full)        echo "$pct%, full" ;;
+		"Not charging") echo "$pct%, plugged in, not charging" ;;
+		*)           echo "$pct%" ;;
+	esac
+}
+charge_supported() { local b; while IFS= read -r b; do [[ -e "$b/charge_control_end_threshold" ]] && return 0; done < <(batteries); return 1; }
+backlight() {   # the panel's backlight device name (amdgpu/intel first)
+	local d first=""
+	for d in "$SYS"/class/backlight/*; do
+		[[ -r "$d/max_brightness" ]] || continue
+		[[ -z "$first" ]] && first="${d##*/}"
+		[[ "$(cat "$d/type" 2>/dev/null)" == raw || "${d##*/}" == amdgpu_bl* || "${d##*/}" == intel_backlight ]] && { echo "${d##*/}"; return 0; }
+	done
+	[[ -n "$first" ]] && echo "$first"
+}
+bright_get() {
+	local d; d="$(backlight)" || return 1; [[ -n "$d" ]] || return 1
+	local cur max; cur=$(<"$SYS/class/backlight/$d/brightness") max=$(<"$SYS/class/backlight/$d/max_brightness")
+	(( max > 0 )) && echo $(( (cur * 100 + max / 2) / max ))
+}
+bright_set() {   # percent. Through logind, so no root and no udev rule are needed.
+	local d max raw; d="$(backlight)"; [[ -n "$d" ]] || return 1
+	max=$(<"$SYS/class/backlight/$d/max_brightness")
+	(( $1 < 1 )) && set -- 1; (( $1 > 100 )) && set -- 100
+	raw=$(( $1 * max / 100 )); (( raw < 1 )) && raw=1
+	x busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
+		org.freedesktop.login1.Session SetBrightness ssu backlight "$d" "$raw"
+}
+ppd_ok() { command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl get >/dev/null 2>&1; }
+cpu_info() {   # read-only: what the power profile set
+	local c="$SYS/devices/system/cpu/cpu0/cpufreq" out=""
+	[[ -r "$c/scaling_governor" ]] || return 1
+	out="governor $(<"$c/scaling_governor")"
+	[[ -r "$c/energy_performance_preference" ]] && out+=", EPP $(<"$c/energy_performance_preference")"
+	[[ -r "$c/scaling_driver" ]] && out+=" ($(<"$c/scaling_driver"))"
+	echo "$out"
+}
+mins() { (( 10#$1 == 0 )) && echo never || echo "$(( 10#$1 )) min"; }
+
+# ------------------------------------------------------------ apply (login) and the watcher
+apply_screen() {   # screen-off timeout for the current power source
+	local m; if on_ac; then m="$(get screen_off_ac)"; else m="$(get screen_off_bat)"; fi
+	x xset s off
+	if (( 10#$m > 0 )); then x xset +dpms; x xset dpms 0 0 $(( 10#$m * 60 )); else x xset -dpms; fi
+}
+needs_watch() { has_battery || [[ -n "$(backlight)" ]] || [[ -f "$CONF" ]]; }
+cmd_apply() {
+	needs_watch || return 0
+	apply_screen
+	if [[ -n "${WAGON_TEST:-}" ]]; then echo "watch" >> "$WAGON_TEST"; return 0; fi
+	setsid -f "$0" watch >/dev/null 2>&1
+}
+idle_s() { local ms; ms="$(${WAGON_IDLE:-wagon-idle} 2>/dev/null)" || ms=0; echo $(( ${ms:-0} / 1000 )); }
+inhibited() { [[ -n "${WAGON_TEST:-}" ]] && { [[ "${WAGON_INHIBITED:-0}" == 1 ]]; return; }; systemd-inhibit --list --no-legend --no-pager 2>/dev/null | grep -Eq '(^|[[:space:]:])(idle|sleep)[^[:space:]]*[[:space:]]+[^[:space:]]+[[:space:]]+block'; }
+notify() { x notify-send -a "WagonOS" "$@"; }
+do_action() {   # suspend|hibernate|poweroff
+	case "$1" in suspend|hibernate|poweroff) x systemctl "$1" ;; esac
+}
+# One pass of the watcher (called every few seconds). State lives in the W_* variables.
+W_SRC="" W_DIMMED=0 W_SAVED="" W_SLEPT=0 W_WARNED=0 W_ACTED=0 W_DEADLINE=0
+watch_once() {
+	local now src idle d s pct warn at act
+	now="${WAGON_NOW:-$(date +%s)}"
+	if on_ac; then src=ac; else src=bat; fi
+	if [[ "$src" != "$W_SRC" ]]; then apply_screen; W_SRC=$src; fi
+	idle="$(idle_s)"
+	# dim, and back up as soon as you touch anything
+	d="$(get dim_after)"
+	if (( W_DIMMED )) && (( idle < 10#$d * 60 || 10#$d == 0 )); then
+		[[ -n "$W_SAVED" ]] && bright_set "$W_SAVED"
+		W_DIMMED=0
+	elif (( ! W_DIMMED && 10#$d > 0 && idle >= 10#$d * 60 )) && [[ -n "$(backlight)" ]]; then
+		W_SAVED="$(bright_get)"
+		if [[ -n "$W_SAVED" ]] && (( W_SAVED > $(get dim_level) )); then bright_set "$(get dim_level)"; fi
+		W_DIMMED=1
+	fi
+	# sleep when idle
+	if [[ "$src" == bat ]]; then s="$(get sleep_bat)"; else s="$(get sleep_ac)"; fi
+	if (( idle < 60 )); then W_SLEPT=0; fi
+	if (( 10#$s > 0 && idle >= 10#$s * 60 && ! W_SLEPT )) && ! inhibited; then
+		W_SLEPT=1
+		do_action suspend
+	fi
+	# low battery
+	if [[ "$src" == ac ]]; then W_WARNED=0 W_ACTED=0 W_DEADLINE=0; return 0; fi
+	pct="$(bat_pct)"; [[ -n "$pct" ]] || return 0
+	warn="$(get low_warn)" at="$(get low_action_at)" act="$(get low_action)"
+	if (( pct <= 10#$warn && ! W_WARNED )); then
+		W_WARNED=1
+		notify -u critical "Battery low: $pct%" "Plug in the charger soon."
+	fi
+	if [[ "$act" != nothing ]] && (( pct <= 10#$at && ! W_ACTED )); then
+		if (( W_DEADLINE == 0 )); then
+			W_DEADLINE=$(( now + 60 ))
+			notify -u critical "Battery at $pct%" "The computer will $act in 1 minute unless you plug it in."
+		elif (( now >= W_DEADLINE )); then
+			W_ACTED=1 W_DEADLINE=0
+			do_action "$act"
+		fi
+	fi
+}
+cmd_watch() {
+	local lock="${XDG_RUNTIME_DIR:-/tmp}/wagon-power-watch.lock"
+	exec 9>"$lock"
+	flock -n 9 || exit 0                      # already running
+	while xprop -root >/dev/null 2>&1; do      # until the X session ends
+		watch_once
+		if (( W_DIMMED )); then sleep 1; else sleep 5; fi
+	done
+}
+
+# ------------------------------------------------------------ status
+cmd_status() {
+	local l v
+	if has_battery; then echo "Battery:        $(bat_summary)"; else echo "Battery:        none (desktop)"; fi
+	if ppd_ok; then echo "Power profile:  $(powerprofilesctl get)"
+	else echo "Power profile:  power-profiles-daemon not running (wagon install power-profiles-daemon)"; fi
+	if l="$(tdp_limits)"; then
+		v="$(sysget tdp)"; [[ -z "$v" || "$v" == off ]] && v="firmware default" || v="$v W"
+		echo "TDP:            $v (range $(sed -n 's/^min=//p' <<< "$l")-$(sed -n 's/^max=//p' <<< "$l") W for $(sed -n 's/^cpu=//p' <<< "$l"))"
+	fi
+	if has_battery; then
+		if charge_supported; then v="$(sysget charge_limit)"; [[ -z "$v" || "$v" == off ]] && v=off || v="$v%"; echo "Charge limit:   $v"
+		else echo "Charge limit:   not supported by this battery"; fi
+	fi
+	[[ -n "$(backlight)" ]] && echo "Brightness:     $(bright_get)%  (dims to $(get dim_level)% after $(mins "$(get dim_after)"))"
+	if has_battery; then
+		echo "Screen off:     $(mins "$(get screen_off_bat)") on battery, $(mins "$(get screen_off_ac)") plugged in"
+		echo "Sleep:          $(mins "$(get sleep_bat)") on battery, $(mins "$(get sleep_ac)") plugged in"
+		v="$(sysget lid)"; l="$(sysget lid_ac)"
+		echo "Lid closed:     ${v:-suspend} on battery, ${l:-suspend} plugged in"
+		echo "Low battery:    warn at $(get low_warn)%, $(get low_action) at $(get low_action_at)%"
+	else
+		echo "Screen off:     $(mins "$(get screen_off_ac)")"
+		echo "Sleep:          $(mins "$(get sleep_ac)")"
+	fi
+	v="$(sysget power_button)"; echo "Power button:   ${v:-poweroff (default)}"
+	cpu_info >/dev/null && echo "CPU:            $(cpu_info), set by the power profile"
+	return 0
+}
+
+# ------------------------------------------------------------ setters (CLI and menu)
+set_profile() { ppd_ok || { echo "power-profiles-daemon isn't running: wagon install power-profiles-daemon" >&2; return 1; }
+	x powerprofilesctl set "$1"; }
+set_tdp() {   # watts | preset | off
+	local l lo hi def w=$1
+	l="$(tdp_limits)" || { echo "No TDP control for this CPU." >&2; return 1; }
+	lo="$(sed -n 's/^min=//p' <<< "$l")" hi="$(sed -n 's/^max=//p' <<< "$l")" def="$(sed -n 's/^default=//p' <<< "$l")"
+	case "$w" in
+		saver|silent)  w=$lo ;;
+		balanced)      w=$def ;;
+		performance)   w=$(( (def + hi + 1) / 2 )) ;;
+		max)           w=$hi ;;
+		off|default)   w=off ;;
+	esac
+	helper set "tdp=$w"
+}
+set_user() {   # key value
+	valid_user "$1" "$2" || { echo "not allowed: $1=$2" >&2; return 1; }
+	set_conf "$1" "$2"
+	case "$1" in screen_off_*) apply_screen ;; esac
+	# the watcher reads the file every pass; start it if it isn't running
+	[[ -z "${WAGON_TEST:-}" ]] && cmd_apply
+	return 0
+}
+
+# ------------------------------------------------------------ menu
+pick() { local p=$1; shift; printf '%s\n' "$@" | menu -p "$p"; }
+ui() { local e; e="$("$@" 2>&1 >/dev/null)" || msg "${e:-That did not work}"; return 0; }   # run, show errors in the menu
+minutes_menu() {   # key label choices...
+	local key=$1 label=$2 c; shift 2
+	c="$(pick "$label (now: $(mins "$(get "$key")"))" "$@" "Never")" || return 0
+	case "$c" in Never) set_user "$key" 0 ;; [0-9]*) set_user "$key" "${c%% *}" ;; esac
+}
+profile_menu() {
+	local cur c
+	if ! ppd_ok; then
+		c="$(pick "Power profiles need power-profiles-daemon" "Install it now" "Cancel")" || return 0
+		[[ "$c" == "Install it now" ]] && setsid -f st -e sh -c 'wagon install power-profiles-daemon && sudo systemctl enable --now power-profiles-daemon; echo; read -r -p "Press Enter to close" _' >/dev/null 2>&1
+		return 0
+	fi
+	cur="$(powerprofilesctl get)"
+	c="$(powerprofilesctl list 2>/dev/null | sed -n 's/^[* ] *\([a-z-]*\):$/\1/p' | menu -p "Power profile (now: $cur)")" || return 0
+	[[ -n "$c" ]] && set_profile "$c"
+}
+tdp_menu() {
+	local l lo hi def cur c w items=()
+	l="$(tdp_limits)" || return 0
+	lo="$(sed -n 's/^min=//p' <<< "$l")" hi="$(sed -n 's/^max=//p' <<< "$l")" def="$(sed -n 's/^default=//p' <<< "$l")"
+	cur="$(sysget tdp)"; [[ -z "$cur" || "$cur" == off ]] && cur="firmware default" || cur="$cur W"
+	items=("Battery saver ($lo W)" "Balanced ($def W)" "Performance ($(( (def + hi + 1) / 2 )) W)" "Max ($hi W)"
+	       "Custom (pick watts)" "Firmware default (after a restart)")
+	c="$(pick "TDP: CPU power limit (now: $cur)" "${items[@]}")" || return 0
+	case "$c" in
+		"Battery saver"*) w=saver ;; Balanced*) w=balanced ;; Performance*) w=performance ;; Max*) w=max ;;
+		Custom*) c="$(seq "$lo" "$hi" | sed 's/$/ W/' | menu -p "TDP in watts ($lo-$hi W for this CPU)")" || return 0
+		         w="${c%% *}" ;;
+		"Firmware default"*) w=off ;;
+		*) return 0 ;;
+	esac
+	ui set_tdp "$w"
+}
+charge_menu() {
+	local cur c
+	charge_supported || { msg "This battery's firmware has no charge limit"; return 0; }
+	cur="$(sysget charge_limit)"; [[ -z "$cur" || "$cur" == off ]] && cur=off || cur="$cur%"
+	c="$(pick "Stop charging at (now: $cur). Lower = longer battery life" "80%" "85%" "90%" "60%" "Off (charge to 100%)")" || return 0
+	case "$c" in Off*) ui helper set charge_limit=off ;; [0-9]*%) ui helper set "charge_limit=${c%\%}" ;; esac
+}
+brightness_menu() {
+	local c
+	c="$(pick "Screen brightness (now: $(bright_get)%)" 100% 80% 60% 50% 40% 30% 20% 10%)" || return 0
+	[[ "$c" =~ ^[0-9]+%$ ]] && bright_set "${c%\%}"
+}
+dim_menu() {
+	minutes_menu dim_after "Dim the screen after" "1 min" "2 min" "3 min" "5 min" "10 min"
+}
+screen_off_menu() {
+	local c
+	if ! has_battery; then minutes_menu screen_off_ac "Turn the screen off after" "5 min" "10 min" "15 min" "30 min" "60 min"; return; fi
+	c="$(pick "Turn the screen off after" "On battery (now: $(mins "$(get screen_off_bat)"))" "Plugged in (now: $(mins "$(get screen_off_ac)"))")" || return 0
+	case "$c" in
+		"On battery"*) minutes_menu screen_off_bat "Screen off on battery after" "1 min" "2 min" "3 min" "5 min" "10 min" "15 min" ;;
+		"Plugged in"*) minutes_menu screen_off_ac "Screen off plugged in after" "5 min" "10 min" "15 min" "30 min" "60 min" ;;
+	esac
+}
+sleep_menu() {
+	local c
+	if ! has_battery; then minutes_menu sleep_ac "Sleep after" "15 min" "30 min" "60 min" "120 min"; return; fi
+	c="$(pick "Sleep when not used for" "On battery (now: $(mins "$(get sleep_bat)"))" "Plugged in (now: $(mins "$(get sleep_ac)"))")" || return 0
+	case "$c" in
+		"On battery"*) minutes_menu sleep_bat "Sleep on battery after" "5 min" "10 min" "15 min" "30 min" "60 min" ;;
+		"Plugged in"*) minutes_menu sleep_ac "Sleep plugged in after" "15 min" "30 min" "60 min" "120 min" ;;
+	esac
+}
+action_pick() {   # prompt -> suspend|hibernate|poweroff|ignore
+	local c; c="$(pick "$1" "Sleep (suspend)" "Hibernate" "Shut down" "Do nothing")" || return 1
+	case "$c" in Sleep*) echo suspend ;; Hibernate) echo hibernate ;; "Shut down") echo poweroff ;; "Do nothing") echo ignore ;; *) return 1 ;; esac
+}
+lid_menu() {
+	local c a
+	c="$(pick "When the lid is closed" "On battery (now: $(sysget lid || true))" "Plugged in (now: $(sysget lid_ac || true))")" || return 0
+	case "$c" in
+		"On battery"*) a="$(action_pick "Lid closed on battery")" && ui helper set "lid=$a" ;;
+		"Plugged in"*) a="$(action_pick "Lid closed while plugged in")" && ui helper set "lid_ac=$a" ;;
+	esac
+	return 0
+}
+button_menu() {
+	local a; a="$(action_pick "When the power button is pressed")" && ui helper set "power_button=$a"
+	return 0
+}
+lowbat_menu() {
+	local c a
+	c="$(pick "Low battery" "Warn at (now: $(get low_warn)%)" "Then (now: $(get low_action) at $(get low_action_at)%)")" || return 0
+	case "$c" in
+		Warn*) c="$(pick "Warn when the battery is at" 5% 10% 15% 20% 25%)" && [[ "$c" =~ ^[0-9]+%$ ]] && set_user low_warn "${c%\%}" ;;
+		Then*) c="$(pick "When the battery is nearly empty" "Sleep (suspend)" "Hibernate" "Shut down" "Nothing")" || return 0
+		       case "$c" in Sleep*) a=suspend ;; Hibernate) a=hibernate ;; "Shut down") a=poweroff ;; *) a=nothing ;; esac
+		       set_user low_action "$a"
+		       [[ "$a" == nothing ]] && return 0
+		       c="$(pick "Do it at" 3% 5% 7% 10%)" && [[ "$c" =~ ^[0-9]+%$ ]] && set_user low_action_at "${c%\%}" ;;
+	esac
+	return 0
+}
+cmd_menu() {
+	local items=() c v l title="Power and battery"
+	has_battery && title="Power and battery · $(bat_summary)"
+	if ppd_ok; then items+=("Power profile: $(powerprofilesctl get)")
+	else items+=("Power profiles (install power-profiles-daemon)"); fi
+	if l="$(tdp_limits)"; then v="$(sysget tdp)"; [[ -z "$v" || "$v" == off ]] && v="firmware default" || v="$v W"; items+=("TDP (CPU power limit): $v"); fi
+	if has_battery; then
+		if charge_supported; then v="$(sysget charge_limit)"; [[ -z "$v" || "$v" == off ]] && v=off || v="$v%"; items+=("Battery charge limit: $v")
+		else items+=("Battery charge limit: not supported by this battery"); fi
+	fi
+	if [[ -n "$(backlight)" ]]; then
+		items+=("Screen brightness: $(bright_get)%" "Dim the screen after: $(mins "$(get dim_after)")")
+	fi
+	if has_battery; then
+		items+=("Screen off: $(mins "$(get screen_off_bat)") on battery, $(mins "$(get screen_off_ac)") plugged in"
+		        "Sleep: $(mins "$(get sleep_bat)") on battery, $(mins "$(get sleep_ac)") plugged in"
+		        "Lid closed: $(v="$(sysget lid)"; echo "${v:-suspend}")"
+		        "Low battery: warn at $(get low_warn)%, $(get low_action) at $(get low_action_at)%")
+	else
+		items+=("Screen off after: $(mins "$(get screen_off_ac)")" "Sleep after: $(mins "$(get sleep_ac)")")
+	fi
+	v="$(sysget power_button)"; items+=("Power button: ${v:-poweroff}")
+	cpu_info >/dev/null && items+=("CPU: $(cpu_info) (follows the power profile)")
+	c="$(printf '%s\n' "${items[@]}" | menu -p "$title")" || return 0
+	case "$c" in
+		"Power profile"*)          profile_menu ;;
+		TDP*)                      tdp_menu ;;
+		"Battery charge limit"*)   charge_menu ;;
+		"Screen brightness"*)      brightness_menu ;;
+		"Dim the screen"*)         dim_menu ;;
+		"Screen off"*)             screen_off_menu ;;
+		Sleep*)                    sleep_menu ;;
+		"Lid closed"*)             lid_menu ;;
+		"Low battery"*)            lowbat_menu ;;
+		"Power button"*)           button_menu ;;
+		CPU*)                      msg "The CPU governor and EPP follow the power profile: change that instead" ;;
+	esac
+	return 0
+}
+
+# ------------------------------------------------------------ main
+[[ "${WAGON_POWER_LIB:-}" == 1 ]] && return 0 2>/dev/null   # tests source the functions
+cmd="${1:-status}"; shift || true
+case "$cmd" in
+	status)   cmd_status ;;
+	menu)     cmd_menu ;;
+	profile)  if (( $# )); then set_profile "$1"; elif ppd_ok; then powerprofilesctl get; else echo "power-profiles-daemon isn't running" >&2; exit 1; fi ;;
+	tdp)      if [[ "${1:-}" == --help ]]; then
+	              echo "wagon power tdp WATTS|saver|balanced|performance|max|off"
+	              echo "Needs ryzenadj (Handheld bundle). If it fails, the kernel may block its memory"
+	              echo "access: install ryzen_smu-dkms-git, or add iomem=relaxed to the kernel command line."
+	          elif (( $# )); then set_tdp "$1"; else
+	              tdp_limits || { echo "No TDP control for this CPU." >&2; exit 1; }
+	              echo "now=$(sysget tdp)"
+	          fi ;;
+	charge-limit) if (( $# )); then helper set "charge_limit=$1"; else v="$(sysget charge_limit)"; echo "${v:-off}"; fi ;;
+	brightness)   if (( $# )); then bright_set "${1%\%}"; else bright_get || { echo "no backlight" >&2; exit 1; }; fi ;;
+	set)      (( $# == 2 )) || { echo "usage: wagon power set KEY VALUE" >&2; exit 2; }; set_user "$1" "$2" ;;
+	lid)      (( $# )) || { echo "usage: wagon power lid ACTION [ACTION_ON_CHARGER]" >&2; exit 2; }
+	          if (( $# > 1 )); then helper set "lid=$1" "lid_ac=$2"; else helper set "lid=$1"; fi ;;
+	button)   (( $# )) || { echo "usage: wagon power button ACTION" >&2; exit 2; }; helper set "power_button=$1" ;;
+	apply)    cmd_apply ;;
+	watch)    cmd_watch ;;
+	-h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) echo "unknown: $cmd (wagon power --help)" >&2; exit 2 ;;
+esac

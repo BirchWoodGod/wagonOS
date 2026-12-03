@@ -14,6 +14,10 @@ for w in doomfire xmatrix xcolormix xgameoflife xblackhole xstarfield xrain xfir
 	make -s -C "suckless/wallpapers/$w" >/dev/null
 	install -m755 "suckless/wallpapers/$w/$w" "packages/wagonos-desktop/$w"
 done
+# touch scrolling daemon and the idle-time tool (wagon-power)
+make -s -C suckless/wagon-touch check >/dev/null
+make -s -C suckless/wagon-touch >/dev/null
+install -m755 suckless/wagon-touch/wagon-tscroll suckless/wagon-touch/wagon-idle packages/wagonos-desktop/
 install -m644 suckless/wallpapers/xblackhole/ATTRIBUTION packages/wagonos-desktop/xblackhole-ATTRIBUTION
 # (.pkg.tar.zst everywhere: Arch Linux ARM's makepkg.conf would make .pkg.tar.xz)
 export PKGDEST="$HERE/repo" SRCDEST="$HERE/build/src" BUILDDIR="$HERE/build" PKGEXT=.pkg.tar.zst

@@ -4,7 +4,8 @@
 #   wagon-touch map      map every touchscreen and pen to the built-in screen now
 #   wagon-touch watch    keep them mapped: touch devices can show up late (the AYANEO Flip's
 #                        appears ~45 s after login), and start the on-screen keyboard (Onboard)
-#                        once a touchscreen is there. Started by wagon-autostart.
+#                        and touch scrolling (wagon-tscroll) once a touchscreen is there.
+#                        Started by wagon-autostart.
 #   wagon-touch list     the touch devices found: X id, kind, name
 #   wagon-touch has      exit 0 if there is a touchscreen
 #
@@ -66,6 +67,13 @@ osk() {   # the on-screen keyboard, when there's a touchscreen and the Handheld 
 	setsid -f onboard >/dev/null 2>&1
 }
 
+tscroll() {   # touch drag = scroll (wagon-tscroll); it reads the mapped (rotated) root coordinates
+	command -v wagon-tscroll >/dev/null 2>&1 || return 0
+	pgrep -u "$(id -u)" -x wagon-tscroll >/dev/null 2>&1 && return 0
+	wagon-tscroll --check 2>/dev/null || return 0
+	setsid -f wagon-tscroll >/dev/null 2>&1
+}
+
 watch() {
 	# one watcher per X display
 	local lock="${XDG_RUNTIME_DIR:-/tmp}/wagon-touch-${DISPLAY//[^0-9.]/}.lock"
@@ -78,6 +86,7 @@ watch() {
 		if [[ "$now" != "$last" || "$s" != "$screens" ]]; then
 			map
 			osk
+			tscroll
 			last="$now" screens="$s"
 		fi
 		sleep "${WAGON_TOUCH_INTERVAL:-3}"

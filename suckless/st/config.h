@@ -184,8 +184,8 @@ static MouseShortcut mshortcuts[] = {
 	{ ShiftMask,            Button4, kscrollup,      {.i = 1} },
 	{ ShiftMask,            Button5, kscrolldown,    {.i = 1} },
 	{ XK_ANY_MOD,           Button2, selpaste,       {.i = 0},      1 },
-	{ XK_ANY_MOD,           Button4, ttysend,        {.s = "\031"} },
-	{ XK_ANY_MOD,           Button5, ttysend,        {.s = "\005"} },
+	{ XK_ANY_MOD,           Button4, wheelup,        {.i = 3} },  /* WagonOS: scrollback, or the app in less/vim */
+	{ XK_ANY_MOD,           Button5, wheeldown,      {.i = 3} },
 };
 
 /* Internal keyboard shortcuts. */

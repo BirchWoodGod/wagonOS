@@ -9,6 +9,7 @@
 #   wagon info    <name>      where a package comes from, and its version
 #   wagon ai ...              AI coding agents run sandboxed (wagon ai help)
 #   wagon display             screen resolution, refresh rate, rotation (wagon display help)
+#   wagon power   [...]       battery, power profile, TDP, sleep (wagon power --help)
 #
 # AUR builds happen in ~/.cache/wagon/aur/<package> as you, never as root. The built
 # packages are installed with pacman, so pacman knows about everything.
@@ -223,5 +224,6 @@ case "$command" in
 	remove|rm)  cmd_remove "$@" ;;
 	search|s)   cmd_search "$@" ;;
 	info)       cmd_info "$@" ;;
+	power)      exec wagon-power "$@" ;;
 	*) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>WagonOS</vendor>
+  <!-- power-helper only accepts a fixed list of checked settings (charge limit, TDP inside
+       the CPU's safe range, lid and power button actions), so the person at the machine
+       may change them without a password, like switching power profiles. -->
+  <action id="org.wagonos.power">
+    <description>Change power settings (battery charge limit, TDP, lid and power button)</description>
+    <message>Your password is needed to change power settings</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/wagonos/power-helper</annotate>
+  </action>
+</policyconfig>

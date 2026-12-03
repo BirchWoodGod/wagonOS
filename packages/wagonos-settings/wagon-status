@@ -56,15 +56,27 @@ case "${1:-}" in
 			echo "↓0B ↑0B"
 		fi
 		;;
-	bat)  # laptops and handhelds: battery level (nothing on desktops; mice/controllers ignored)
-		for b in /sys/class/power_supply/*; do
+	bat)  # laptops and handhelds: battery level and time left (nothing on desktops; mice/controllers ignored)
+		for b in "${WAGON_STATUS_SYS:-/sys}"/class/power_supply/*; do
 			[[ -r "$b/type" && "$(<"$b/type")" == Battery && -r "$b/capacity" ]] || continue
 			[[ -r "$b/scope" && "$(<"$b/scope")" == Device ]] && continue
 			cap=$(<"$b/capacity") st=$(<"$b/status")
 			if [[ "$st" == Charging ]]; then icon="󰂄"
 			elif (( cap >= 90 )); then icon="󰁹"; elif (( cap >= 60 )); then icon="󰂀"
 			elif (( cap >= 30 )); then icon="󰁾"; elif (( cap >= 15 )); then icon="󰁻"; else icon="󰂃"; fi
-			if [[ "$st" == Charging ]]; then echo "$icon BAT $cap% charging   "; else echo "$icon BAT $cap%   "; fi
+			# time left (discharging) or to full (charging), as H:MM
+			left=""
+			if [[ -r "$b/energy_now" && -r "$b/power_now" ]]; then now=$(<"$b/energy_now") full=$(cat "$b/energy_full" 2>/dev/null || echo 0) rate=$(<"$b/power_now")
+			elif [[ -r "$b/charge_now" && -r "$b/current_now" ]]; then now=$(<"$b/charge_now") full=$(cat "$b/charge_full" 2>/dev/null || echo 0) rate=$(<"$b/current_now")
+			else rate=0; fi
+			rate=${rate#-}
+			if (( rate > 0 )); then
+				mins=-1
+				[[ "$st" == Discharging ]] && mins=$(( now * 60 / rate ))
+				[[ "$st" == Charging ]] && (( full > now )) && mins=$(( (full - now) * 60 / rate ))
+				(( mins >= 0 && mins < 6000 )) && left="$(printf ' %d:%02d' $(( mins / 60 )) $(( mins % 60 )))"
+			fi
+			if [[ "$st" == Charging ]]; then echo "$icon BAT $cap% charging$left   "; else echo "$icon BAT $cap%$left   "; fi
 			exit 0
 		done
 		echo " "          # (a blank: slstatus shows "n/a" for an empty line)

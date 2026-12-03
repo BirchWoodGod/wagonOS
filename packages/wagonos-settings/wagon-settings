@@ -442,6 +442,56 @@ displays_menu() {
 	esac
 }
 
+# ------------------------------------------------------------ touch scrolling (wagon-tscroll)
+# One-finger drags scroll (instead of selecting text) in apps that don't do touch themselves;
+# GTK apps, Firefox and Chromium scroll on their own. Settings: ~/.config/wagonos/touch.conf.
+touch_conf="$conf_dir/touch.conf"
+touch_get() { local v; v="$(sed -n "s/^$1:[[:space:]]*//p" "$touch_conf" 2>/dev/null | tail -n1)"; printf '%s' "${v:-$2}"; }
+touch_set() {
+	mkdir -p "$conf_dir"; touch "$touch_conf"
+	local tmp; tmp="$(mktemp "$conf_dir/.touch.XXXXXX")" || return 1
+	grep -v "^$1:" "$touch_conf" > "$tmp"
+	printf '%s: %s\n' "$1" "$2" >> "$tmp"
+	mv -f "$tmp" "$touch_conf"
+}
+touch_reload() {   # the daemon re-reads its settings on SIGHUP; start it if it isn't running
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "touch_reload" >> "$WAGON_TEST"; return 0; }
+	if pgrep -u "$(id -u)" -x wagon-tscroll >/dev/null 2>&1; then pkill -HUP -u "$(id -u)" -x wagon-tscroll
+	elif command -v wagon-tscroll >/dev/null 2>&1; then launch wagon-tscroll
+	fi
+	return 0
+}
+has_touchscreen() {
+	if command -v wagon-tscroll >/dev/null 2>&1; then wagon-tscroll --check 2>/dev/null
+	else xinput list --name-only 2>/dev/null | grep -qi touch; fi
+}
+touchscroll_menu() {
+	local choice on nat speed kin lp
+	flip() { [[ "$1" == on ]] && echo off || echo on; }
+	while :; do
+		on="$(touch_get scroll on)" nat="$(touch_get natural on)" speed="$(touch_get speed 100)"
+		kin="$(touch_get kinetic on)" lp="$(touch_get longpress on)"
+		choice="$(printf '%s\n' \
+			"Touch scrolling: $on" \
+			"Scroll direction: $([[ "$nat" == on ]] && echo "natural (content follows your finger)" || echo "traditional (like a scroll bar)")" \
+			"Scroll speed: $speed%" \
+			"Kinetic scrolling (keeps going after a flick): $kin" \
+			"Long press = right click: $lp" \
+			| menu -p "Touch screen (pick to change, Esc when done)")" || return 0
+		case "$choice" in
+			"Touch scrolling:"*)  touch_set scroll "$(flip "$on")" ;;
+			"Scroll direction:"*) touch_set natural "$(flip "$nat")" ;;
+			"Scroll speed:"*)
+				choice="$(printf '%s\n' 50% 75% 100% 150% 200% 300% | menu -p "Scroll speed (now: $speed%)")" || continue
+				[[ "$choice" =~ ^[0-9]+%$ ]] && touch_set speed "${choice%\%}" ;;
+			"Kinetic scrolling"*) touch_set kinetic "$(flip "$kin")" ;;
+			"Long press"*)        touch_set longpress "$(flip "$lp")" ;;
+			*) return 0 ;;
+		esac
+		touch_reload
+	done
+}
+
 # ------------------------------------------------------------ main menu
 dnd_label="Notifications: on (turn off)"
 [[ "$(dunstctl is-paused 2>/dev/null)" == true ]] && dnd_label="Notifications: off (turn on)"
@@ -456,8 +506,10 @@ items=(
 	"$dnd_label"
 	"Keyboard shortcuts"
 	"Update system"
+	"Power and battery"
 	"Power"
 )
+has_touchscreen && items=("${items[@]:0:5}" "Touch screen" "${items[@]:5}")
 choice="$(printf '%s\n' "${items[@]}" | menu -p "WagonOS Settings")" || exit 0
 case "$choice" in
 	"Appearance")         appearance_menu ;;
@@ -470,6 +522,8 @@ case "$choice" in
 	"Notifications: "*)   notifications_toggle ;;
 	"Keyboard shortcuts") launch wagon-keys ;;
 	"Update system")      in_term wagon-update ;;
+	"Power and battery")  wagon-power menu ;;
+	"Touch screen")       touchscroll_menu ;;
 	"Power")              power_menu ;;
 esac
 exit 0

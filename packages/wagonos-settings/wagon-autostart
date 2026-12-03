@@ -35,6 +35,20 @@ if command -v wagon-touch >/dev/null 2>&1; then
 	wagon-touch watch >/dev/null 2>&1 &
 fi
 
+# Touch scrolling: one-finger drags scroll (wheel events) in apps that don't handle touch
+# themselves (st, Qt apps, ...). Off/on and options: Super+S -> Touch screen.
+# wagon-touch watch (above) starts it once the touchscreen is there (late panels too), after
+# mapping it to the rotated screen; this is only for systems without wagon-touch.
+if ! command -v wagon-touch >/dev/null 2>&1 \
+	&& command -v wagon-tscroll >/dev/null 2>&1 && wagon-tscroll --check 2>/dev/null \
+	&& ! pgrep -u "$uid" -x wagon-tscroll >/dev/null 2>&1; then
+	wagon-tscroll >/dev/null 2>&1 &
+fi
+
+# Power settings (laptops, handhelds): screen off, dimming, sleep and low-battery timers.
+# Does nothing on desktops unless you changed something in Super+S -> Power and battery.
+command -v wagon-power >/dev/null 2>&1 && { wagon-power apply >/dev/null 2>&1 & }
+
 # Game controllers drive the desktop: hold Home + a button (wagon-pad --help)
 if command -v wagon-pad >/dev/null 2>&1 && python3 -c 'import evdev' 2>/dev/null && ! running 'wagon-pad'; then
 	wagon-pad >/dev/null 2>&1 &

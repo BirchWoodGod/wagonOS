@@ -1,0 +1,11 @@
+[Unit]
+Description=WagonOS power settings (battery charge limit, TDP)
+ConditionPathExists=/etc/wagonos/power.conf
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wagonos/power-helper apply
+
+[Install]
+WantedBy=multi-user.target

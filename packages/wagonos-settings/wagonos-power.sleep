@@ -1,0 +1,4 @@
+#!/bin/sh
+# WagonOS: the firmware resets TDP (and on some laptops the charge limit) on sleep: set them again.
+[ "$1" = post ] && [ -f /etc/wagonos/power.conf ] && /usr/lib/wagonos/power-helper apply >/dev/null 2>&1
+exit 0

@@ -1,0 +1,20 @@
+wait 800
+mark tap
+tap 400 500
+wait 800
+mark drag
+drag 400 800 400 300 600
+wait 1500
+mark flick
+flick 400 800 400 550 100
+wait 3000
+mark hold
+hold 400 500 900
+wait 800
+mark native-drag
+drag 1400 800 1400 300 600
+wait 800
+mark two-fingers
+drag2 200 800 200 300 600
+wait 800
+mark end
