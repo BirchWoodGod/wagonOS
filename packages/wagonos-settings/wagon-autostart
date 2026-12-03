@@ -29,9 +29,10 @@ command -v wagon-ai >/dev/null 2>&1 && { wagon-ai detect --quiet >/dev/null 2>&1
 if command -v touchegg >/dev/null 2>&1 && ! pgrep -u "$uid" -x touchegg >/dev/null 2>&1; then
 	touchegg >/dev/null 2>&1 &
 fi
-if command -v onboard >/dev/null 2>&1 && xinput list --name-only 2>/dev/null | grep -qi touch \
-	&& ! pgrep -u "$uid" -x onboard >/dev/null 2>&1; then
-	onboard >/dev/null 2>&1 &
+# Touchscreens and pens follow the (rotated) built-in screen and Onboard starts once a
+# touchscreen is there. wagon-touch keeps watching: some panels show up late (AYANEO Flip: ~45 s).
+if command -v wagon-touch >/dev/null 2>&1; then
+	wagon-touch watch >/dev/null 2>&1 &
 fi
 
 # Game controllers drive the desktop: hold Home + a button (wagon-pad --help)

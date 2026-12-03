@@ -1,0 +1,93 @@
+#!/bin/bash
+# wagon-touch - touchscreens and pens follow the built-in screen, also when it's rotated.
+#
+#   wagon-touch map      map every touchscreen and pen to the built-in screen now
+#   wagon-touch watch    keep them mapped: touch devices can show up late (the AYANEO Flip's
+#                        appears ~45 s after login), and start the on-screen keyboard (Onboard)
+#                        once a touchscreen is there. Started by wagon-autostart.
+#   wagon-touch list     the touch devices found: X id, kind, name
+#   wagon-touch has      exit 0 if there is a touchscreen
+#
+# Devices are found by what udev says they are (ID_INPUT_TOUCHSCREEN, ID_INPUT_TABLET), not by
+# name: the AYANEO Flip 1S panel is "FTCS1000:00 2808:1015", no "touch" in it.
+# The screen: the built-in panel (eDP, LVDS, DSI), or the only screen when there is just one.
+# WAGON_TOUCH_OUTPUT=NAME picks another.
+set -u
+UDEVADM="${WAGON_UDEVADM:-udevadm}"
+
+# "id<TAB>kind<TAB>name" for every touchscreen/pen X knows about
+devices() {
+	local id node props kind name have_udev=0
+	command -v "$UDEVADM" >/dev/null 2>&1 && have_udev=1
+	for id in $(xinput list --id-only 2>/dev/null); do
+		name="$(xinput list --name-only "$id" 2>/dev/null)"
+		case "$name" in "Virtual core"*) continue ;; esac   # X's own devices (masters, XTEST)
+		node="$(xinput list-props "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Device Node ([0-9]*):[[:space:]]*"\(.*\)"$/\1/p')"
+		kind=""
+		if [[ -n "$node" ]] && props="$($UDEVADM info -q property -n "$node" 2>/dev/null)" && [[ -n "$props" ]]; then
+			if grep -qx 'ID_INPUT_TOUCHSCREEN=1' <<< "$props"; then kind=touchscreen
+			elif grep -qx 'ID_INPUT_TABLET=1' <<< "$props"; then kind=pen
+			fi
+		elif (( ! have_udev )) && xinput list --long "$id" 2>/dev/null | grep -q 'Touch mode: direct'; then
+			kind=touchscreen                # no udev info (e.g. a nested X server)
+		fi
+		[[ -n "$kind" ]] && printf '%s\t%s\t%s\n' "$id" "$kind" "$name"
+	done
+}
+
+# the screen touch belongs to
+output() {
+	if [[ -n "${WAGON_TOUCH_OUTPUT:-}" ]]; then echo "$WAGON_TOUCH_OUTPUT"; return; fi
+	local connected
+	connected="$(xrandr --current 2>/dev/null | awk '$2 == "connected" && $0 ~ / [0-9]+x[0-9]+\+/ {print $1}')"
+	grep -m1 -E '^(eDP|LVDS|DSI)' <<< "$connected" && return
+	[[ "$(grep -c . <<< "$connected")" == 1 ]] && echo "$connected"
+}
+
+map() {
+	local out id kind name n=0
+	out="$(output)"
+	[[ -n "$out" ]] || return 0
+	while IFS=$'\t' read -r id kind name; do
+		[[ -n "$id" ]] || continue
+		# map-to-output sets the Coordinate Transformation Matrix from the screen's position
+		# and rotation. A pen first shows up as a keyboard-like device with no matrix (that
+		# error is fine); its pointer ("... Pen (0)") appears on first use and the watcher maps it.
+		xinput map-to-output "$id" "$out" 2>/dev/null && n=$((n + 1))
+	done < <(devices)
+	[[ -n "${WAGON_TOUCH_VERBOSE:-}" ]] && echo "mapped $n device(s) to $out"
+	return 0
+}
+
+osk() {   # the on-screen keyboard, when there's a touchscreen and the Handheld bundle has it
+	command -v onboard >/dev/null 2>&1 || return 0
+	pgrep -u "$(id -u)" -x onboard >/dev/null 2>&1 && return 0
+	devices | grep -q $'\ttouchscreen\t' || return 0
+	setsid -f onboard >/dev/null 2>&1
+}
+
+watch() {
+	# one watcher per X display
+	local lock="${XDG_RUNTIME_DIR:-/tmp}/wagon-touch-${DISPLAY//[^0-9.]/}.lock"
+	exec 9> "$lock"
+	flock -n 9 || exit 0
+	local last="" now screens="" s
+	# X's device list and the screen layout are cheap to read; map again when either changes
+	while now="$(xinput list --id-only 2>/dev/null)" && [[ -n "$now" ]]; do
+		s="$(xrandr --current 2>/dev/null | grep -E ' connected' | tr -s ' ')"
+		if [[ "$now" != "$last" || "$s" != "$screens" ]]; then
+			map
+			osk
+			last="$now" screens="$s"
+		fi
+		sleep "${WAGON_TOUCH_INTERVAL:-3}"
+	done
+}
+
+case "${1:-map}" in
+	map)   map ;;
+	watch) watch ;;
+	list)  devices ;;
+	has)   devices | grep -q $'\ttouchscreen\t' ;;
+	*)     sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
