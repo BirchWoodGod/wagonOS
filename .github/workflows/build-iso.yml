@@ -1,0 +1,73 @@
+# Build the WagonOS ISO on GitHub: Actions tab -> "Build ISO" -> Run workflow.
+# It builds inside a Manjaro container (so the ISO gets Manjaro's packages, like a local
+# build on Manjaro), takes the WagonOS packages from the "repo" release, and keeps the ISO
+# as a download on the run's page for 7 days. Tick "publish" to also release it as
+# v<date> (same as ./release.sh iso). Release the packages first (./release.sh repo).
+name: Build ISO
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Also publish it as a release (v<date>)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-iso
+  cancel-in-progress: false
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: manjarolinux/base:latest
+      options: --privileged    # mkarchiso bind-mounts while it installs into the image
+    steps:
+      - name: Tools
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux manjaro
+          pacman -Syu --noconfirm --needed archiso git github-cli
+
+      - uses: actions/checkout@v4
+
+      - name: WagonOS packages from the "repo" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p repo
+          cd repo
+          gh release download repo -R "$GITHUB_REPOSITORY" --clobber
+          # the release uses pacman's plain names; build-iso.sh wants repo-add's
+          mv wagonos.db wagonos.db.tar.gz
+          mv wagonos.files wagonos.files.tar.gz
+          ls -l
+
+      - name: Build
+        run: ./iso/build-iso.sh
+
+      - name: Checksum
+        run: |
+          cd iso/out
+          sha256sum wagonos-*.iso > "$(ls wagonos-*.iso).sha256"
+          cat ./*.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wagonos-iso
+          path: iso/out/wagonos-*
+          retention-days: 7
+          compression-level: 0
+
+      - name: Publish release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./release.sh iso
