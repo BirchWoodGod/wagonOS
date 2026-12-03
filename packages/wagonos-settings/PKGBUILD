@@ -1,16 +1,16 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=39
+pkgrel=40
 install=wagonos-settings.install
 backup=('etc/wagon/ai-sandbox.conf')
-pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, AI agent sandbox, app list"
+pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, AI agent sandbox, AppImages folder, app list"
 arch=('any')
 license=('MIT')
 depends=(
   # desktop
   'wagonos-desktop' 'ly' 'xorg-server' 'xorg-xinit' 'xorg-xset' 'xorg-xsetroot' 'j4-dmenu-desktop' 'feh'
-  'picom' 'dunst' 'libnotify' 'gnome-themes-extra' 'xdg-user-dirs' 'glib2' 'fuse2' 'libxtst' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
+  'picom' 'dunst' 'libnotify' 'gnome-themes-extra' 'xdg-user-dirs' 'glib2' 'fuse2' 'fuse3' 'squashfs-tools' 'libxtst' 'polkit' 'polkit-gnome' 'flameshot' 'xdg-desktop-portal-gtk'
   'wagonos-win7-icons' 'ttf-modeseven' 'noto-fonts' 'nwg-look' 'arandr'
   # shell
   'zsh' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-history-substring-search'
@@ -36,8 +36,9 @@ source=('zshrc' 'wagon-pad' 'wagon-apps' '90_wagonos.gschema.override' 'wagon-au
         'picom-wagonos.conf' 'wagon-launcher' 'launcher-hidden'
         'profile-wagonos.sh' 'wagonos-cmus.desktop' 'wagon-update' 'wagon-network' 'appearance-defaults.conf' 'wagon-installed' 'wagonfetch.awk' 'skel-xinitrc' 'skel-zshrc' 'wagon'
         'wagon-ai' 'ai-agents.conf' 'ai-sandbox.conf' 'wagon-ai-sandbox.hook'
-        'wagon-power' 'power-helper' 'org.wagonos.power.policy' 'wagonos-power.service' 'wagonos-power.sleep' '90-wagonos-power.rules' 'profile-wagonos-touch.sh')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'wagon-power' 'power-helper' 'org.wagonos.power.policy' 'wagonos-power.service' 'wagonos-power.sleep' '90-wagonos-power.rules' 'profile-wagonos-touch.sh'
+        'wagon-apps.service' 'wagonos-appimage-open.desktop')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "${srcdir}/zshrc"             "${pkgdir}/etc/zsh/zshrc"
@@ -61,7 +62,11 @@ package() {
   install -Dm755 "${srcdir}/wagon-barclick"    "${pkgdir}/usr/bin/wagon-barclick"
   install -Dm644 "${srcdir}/picom-wagonos.conf" "${pkgdir}/etc/xdg/wagonos/picom.conf"
   install -Dm755 "${srcdir}/wagon-pad"         "${pkgdir}/usr/bin/wagon-pad"
+  # ~/Applications: AppImages show up in the launcher (watcher: wagon-apps user service,
+  # started by wagon-autostart); opening an AppImage elsewhere offers to move it there
   install -Dm755 "${srcdir}/wagon-apps"        "${pkgdir}/usr/bin/wagon-apps"
+  install -Dm644 "${srcdir}/wagon-apps.service" "${pkgdir}/usr/lib/systemd/user/wagon-apps.service"
+  install -Dm644 "${srcdir}/wagonos-appimage-open.desktop" "${pkgdir}/usr/share/applications/wagonos-appimage-open.desktop"
   install -Dm755 "${srcdir}/wagon-launcher"    "${pkgdir}/usr/bin/wagon-launcher"
   install -Dm644 "${srcdir}/launcher-hidden"   "${pkgdir}/usr/share/wagonos/launcher-hidden"
   install -Dm644 "${srcdir}/profile-wagonos.sh" "${pkgdir}/etc/profile.d/wagonos.sh"

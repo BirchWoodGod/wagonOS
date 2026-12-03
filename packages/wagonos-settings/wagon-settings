@@ -492,6 +492,54 @@ touchscroll_menu() {
 	done
 }
 
+# ------------------------------------------------------------ AppImages (~/Applications, wagon apps)
+wapps() { ${WAGON_APPS:-wagon-apps} "$@"; }
+appimages_menu() {
+	local lines=() line id name ver path sb upd state choice label
+	declare -A pick=()
+	while :; do
+		mapfile -t lines < <(wapps list --tsv 2>/dev/null)
+		pick=()
+		choice="$( {
+			for line in "${lines[@]}"; do
+				IFS=$'\t' read -r id name ver path sb upd state <<< "$line"
+				label="$(printf '%-28s %-12s%s%s' "$name" "$ver" "$([[ $sb == on ]] && echo '  sandboxed')" "$([[ $state == older ]] && echo '  (older version)')")"
+				printf '%s\n' "$label"
+			done
+			echo "Open the Applications folder"
+			echo "Update all AppImages (terminal)"
+			echo "Find AppImages to install (terminal)"
+		} | menu -p "AppImages: put them in ~/Applications and they show up in the launcher")" || return 0
+		case "$choice" in
+			"Open the Applications folder") mkdir -p "$HOME/Applications"; launch thunar "$HOME/Applications"; return 0 ;;
+			"Update all AppImages"*) in_term sh -c 'wagon-apps update; printf "\nPress Enter to close"; read _'; return 0 ;;
+			"Find AppImages"*) in_term sh -c 'printf "Search the AppImage catalog for: "; read t; [ -n "$t" ] && wagon-apps search "$t" && printf "\nInstall one with: wagon install NAME\n"; exec zsh -i'; return 0 ;;
+			"") return 0 ;;
+		esac
+		for line in "${lines[@]}"; do
+			IFS=$'\t' read -r id name ver path sb upd state <<< "$line"
+			[[ "$choice" == "$(printf '%-28s %-12s' "$name" "$ver")"* ]] && { appimage_menu "$path" "$name" "$sb" "$upd"; break; }
+		done
+	done
+}
+appimage_menu() {   # path name sandbox(on|off) update-kind(-|zsync|...)
+	local path=$1 name=$2 sb=$3 upd=$4 choice items=("Run $name")
+	if [[ $sb == on ]]; then items+=("Sandbox: on (turn off)"); else items+=("Sandbox: off (turn on: home read-only except Downloads)"); fi
+	[[ $upd != - ]] && items+=("Check for a new version (terminal)")
+	items+=("Show in the Applications folder" "Remove $name")
+	choice="$(printf '%s\n' "${items[@]}" | menu -p "$name")" || return 0
+	case "$choice" in
+		"Run "*)         launch wagon-apps run "$path" ;;
+		"Sandbox: on"*)  wapps sandbox "$path" off >/dev/null ;;
+		"Sandbox: off"*) wapps sandbox "$path" on >/dev/null ;;
+		"Check for"*)    in_term sh -c 'wagon-apps update "$1"; printf "\nPress Enter to close"; read _' sh "$path" ;;
+		"Show in"*)      launch thunar "$(dirname "$path")" ;;
+		"Remove "*)
+			[[ "$(printf '%s\n' "No, keep it" "Yes, delete ${path##*/}" | menu -p "Delete $name?")" == Yes* ]] \
+				&& wapps remove --yes "$path" >/dev/null ;;
+	esac
+}
+
 # ------------------------------------------------------------ main menu
 dnd_label="Notifications: on (turn off)"
 [[ "$(dunstctl is-paused 2>/dev/null)" == true ]] && dnd_label="Notifications: off (turn on)"
@@ -502,6 +550,7 @@ items=(
 	"Sound"
 	"Displays"
 	"Launcher apps"
+	"AppImages"
 	"AI coding agents"
 	"$dnd_label"
 	"Keyboard shortcuts"
@@ -518,6 +567,7 @@ case "$choice" in
 	"Sound")              launch wagon-audio ;;
 	"Displays")           displays_menu ;;
 	"Launcher apps")      launcher_menu ;;
+	"AppImages")          appimages_menu ;;
 	"AI coding agents")   ai_menu ;;
 	"Notifications: "*)   notifications_toggle ;;
 	"Keyboard shortcuts") launch wagon-keys ;;

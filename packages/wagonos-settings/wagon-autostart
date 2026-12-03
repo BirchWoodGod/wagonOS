@@ -21,7 +21,13 @@ fi
 
 # Downloads, Documents, Pictures, Music, Videos, ... (creates any that are missing)
 command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
-command -v wagon-apps >/dev/null 2>&1 && wagon-apps   # ~/Applications (AppImages)
+# ~/Applications: AppImages put there show up in the launcher. The wagon-apps user service
+# watches the folder (and ~/Downloads, to offer moving new AppImages there).
+if command -v wagon-apps >/dev/null 2>&1; then
+	dbus-update-activation-environment --systemd DISPLAY XAUTHORITY >/dev/null 2>&1 \
+		|| systemctl --user import-environment DISPLAY XAUTHORITY >/dev/null 2>&1
+	systemctl --user start wagon-apps.service >/dev/null 2>&1 || { wagon-apps watch >/dev/null 2>&1 & }
+fi
 # AI coding agents (claude, codex, ...) installed since last time get their sandbox launchers
 command -v wagon-ai >/dev/null 2>&1 && { wagon-ai detect --quiet >/dev/null 2>&1 & }
 

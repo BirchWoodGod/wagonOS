@@ -6,7 +6,9 @@ user="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/launcher-hidden"
 hidden=/usr/share/wagonos/launcher-hidden
 [[ -r "$user" ]] && hidden="$user"
 [[ -r "$hidden" ]] || hidden=/dev/null
-command -v wagon-apps >/dev/null && wagon-apps        # AppImages in ~/Applications
+# AppImages in ~/Applications: the wagon-apps service keeps their entries up to date; this
+# catches up in the background in case it isn't running
+command -v wagon-apps >/dev/null && { wagon-apps sync -q >/dev/null 2>&1 & }
 menu="wagon-dmenu -i"
 for arg in "$@"; do menu+=" $(printf '%q' "$arg")"; done
 exec j4-dmenu-desktop --no-generic --term=st --dmenu="grep -vxFf $(printf '%q' "$hidden") | $menu"

@@ -5,6 +5,8 @@ _wagon_skel() {
 	for f in .xinitrc .zshrc; do
 		[ -e "/etc/skel/$f" ] || cp -p "/usr/share/wagonos/skel/$f" "/etc/skel/$f"
 	done
+	# Applications folder for AppImages (existing users get it at their next login)
+	mkdir -p /etc/skel/Applications
 }
 # Power settings (charge limit, TDP) are set again at every boot; the service does nothing
 # until something is changed in Super+S -> Power and battery.
@@ -19,4 +21,4 @@ _wagon_power() {
 _wagon_ai() { /usr/bin/wagon-ai detect --system --quiet >/dev/null 2>&1 || true; }
 post_install() { _wagon_skel; _wagon_ai; _wagon_power; }
 post_upgrade() { _wagon_skel; _wagon_ai; _wagon_power; }
-post_remove()  { rm -rf /var/lib/wagon/ai-sandbox; rmdir /var/lib/wagon 2>/dev/null || true; }
+post_remove()  { rm -rf /var/lib/wagon/ai-sandbox; rmdir /var/lib/wagon 2>/dev/null || true; rmdir /etc/skel/Applications 2>/dev/null || true; }
