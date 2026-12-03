@@ -1097,6 +1097,33 @@ kscrollup(const Arg* a)
 	}
 }
 
+/* WagonOS: the mouse wheel (and touch scrolling, which sends wheel clicks) scrolls the
+ * scrollback at the shell. Full-screen apps (less, vim, htop: the alternate screen) get
+ * the old ^Y / ^E keys instead, so they scroll themselves. */
+void
+wheelup(const Arg *a)
+{
+	int i;
+
+	if (IS_SET(MODE_ALTSCREEN)) {
+		for (i = 0; i < a->i; i++)
+			ttywrite("\031", 1, 1);
+	} else
+		kscrollup(a);
+}
+
+void
+wheeldown(const Arg *a)
+{
+	int i;
+
+	if (IS_SET(MODE_ALTSCREEN)) {
+		for (i = 0; i < a->i; i++)
+			ttywrite("\005", 1, 1);
+	} else
+		kscrolldown(a);
+}
+
 void
 tscrolldown(int orig, int n, int copyhist)
 {
