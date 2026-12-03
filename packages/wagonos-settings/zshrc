@@ -116,11 +116,17 @@ _wagonfetch_precmd() {
   [[ -r "$f" ]] || return 0
   pid="$(<"$f")"
   kill -0 "$pid" 2>/dev/null || { rm -f "$f" "$f.row"; return 0; }
-  # where is the cursor now? (the terminal answers ESC[row;colR)
+  # where is the cursor now? (the terminal answers ESC[row;colR; echo off first, as in
+  # wagonfetch, or a quick answer gets echoed as ^[[N;1R above the prompt)
+  local tty_mode; tty_mode="$(stty -g < /dev/tty 2>/dev/null)"
+  stty -echo -icanon < /dev/tty 2>/dev/null
   print -n '\e[6n' > /dev/tty
-  IFS= read -rs -d R -t 1 reply < /dev/tty || { _wagonfetch_stop; return 0; }
+  IFS= read -rs -d R -t 1 reply < /dev/tty
+  local got=$?
+  [[ -n "$tty_mode" ]] && stty "$tty_mode" < /dev/tty 2>/dev/null
+  (( got == 0 )) || { _wagonfetch_stop; return 0; }
   row="${${reply#*\[}%%;*}"
-  prev="$(<"$f.row" 2>/dev/null)"
+  [[ -r "$f.row" ]] && prev="$(<"$f.row")"   # (zsh prints an error for a missing file even with 2>/dev/null)
   [[ "$row" == <-> ]] || { _wagonfetch_stop; return 0; }
   # Scrolled (cursor on the last row) or cleared (cursor moved up): the logo isn't there anymore.
   if (( row >= LINES || row < ${prev:-0} )); then _wagonfetch_stop; return 0; fi
