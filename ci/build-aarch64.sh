@@ -26,7 +26,7 @@ docker run --rm -v "$HERE:/src" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" wa
 	pacman-key --populate archlinuxarm >/dev/null 2>&1
 	pacman -Rdd --noconfirm linux-aarch64 linux-firmware >/dev/null 2>&1 || true
 	pacman -Syu --noconfirm --needed base-devel git python libx11 libxft libxinerama libxext \
-		libxrandr imlib2 fontconfig freetype2 libxcrypt ncurses >/dev/null
+		libxrandr imlib2 fontconfig freetype2 libxcrypt ncurses libxi libxtst libxss >/dev/null
 	useradd -m builder
 	chown -R builder /src
 	su builder -c "cd /src && ./build-repo.sh"
