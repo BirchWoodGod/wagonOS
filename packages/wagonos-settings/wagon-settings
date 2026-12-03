@@ -117,8 +117,10 @@ opacity_menu() {
 	[[ -n "${WAGON_TEST:-}" ]] && { echo "picom_sync" >> "$WAGON_TEST"; return 0; }
 	picom_sync
 }
-# Dark/light: GTK 3/4 settings files, the system colour scheme (Firefox, Discord, newer GTK
-# apps) and, through QT_QPA_PLATFORMTHEME=gtk3, Qt apps. Open apps change on restart.
+# Dark/light: the whole desktop. wagon.mode in appearance.conf for dwm's bar and borders,
+# the menus and new terminals (st); GTK 3/4 settings files, the system colour scheme
+# (Firefox, Discord, newer GTK apps) and, through QT_QPA_PLATFORMTHEME=gtk3, Qt apps.
+# The bar changes right away; open apps and terminals change when reopened.
 set_gtk_key() {   # file key value
 	local f=$1 k=$2 v=$3
 	mkdir -p "${f%/*}"
@@ -129,21 +131,26 @@ set_gtk_key() {   # file key value
 }
 mode_menu() {
 	local cur choice theme pref scheme gtk
-	cur="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)"
-	[[ "$cur" == *dark* ]] && cur=dark || cur=light
+	cur="$(get wagon.mode "")"
+	if [[ "$cur" != dark && "$cur" != light ]]; then   # not set yet: ask GTK
+		cur="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)"
+		[[ "$cur" == *dark* ]] && cur=dark || cur=light
+	fi
 	choice="$(printf '%s\n' "Dark" "Light" | menu -p "Dark or light mode (now: $cur)")" || return 0
 	case "$choice" in
 		Dark)  theme=Adwaita-dark pref=1 scheme=prefer-dark ;;
 		Light) theme=Adwaita      pref=0 scheme=default ;;
 		*) return 0 ;;
 	esac
+	set_conf wagon.mode "${choice,,}"
 	for gtk in "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0" "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0"; do
 		set_gtk_key "$gtk/settings.ini" gtk-theme-name "$theme"
 		set_gtk_key "$gtk/settings.ini" gtk-application-prefer-dark-theme "$pref"
 	done
-	[[ -n "${WAGON_TEST:-}" ]] && { echo "gsettings $scheme $theme" >> "$WAGON_TEST"; return 0; }
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "gsettings $scheme $theme" >> "$WAGON_TEST"; reload_dwm; return 0; }
 	gsettings set org.gnome.desktop.interface color-scheme "$scheme" 2>/dev/null
 	gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null
+	reload_dwm
 	return 0
 }
 cursor_menu() {
