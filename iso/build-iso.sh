@@ -8,7 +8,8 @@ die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 trap 'die "a command failed on line $LINENO"' ERR
 
 (( EUID == 0 )) || die "run it with sudo:  sudo $0"
-[[ -n "${SUDO_USER:-}" ]] || die "run it with sudo from your own account"
+# On GitHub Actions (CI=true) it runs as root in a container, with no sudo user.
+[[ -n "${SUDO_USER:-}" || "${CI:-}" == true ]] || die "run it with sudo from your own account"
 command -v mkarchiso >/dev/null || die "archiso isn't installed:  sudo pacman -S archiso"
 [[ -f "$TOP/repo/wagonos.db.tar.gz" ]] || die "build the WagonOS packages first (./build-repo.sh)"
 
@@ -22,6 +23,6 @@ work="$(mktemp -d /var/tmp/wagonos-iso.XXXXXX)"            # archiso's scratch s
 out="$HERE/out"
 mkdir -p "$out"
 mkarchiso -v -r -w "$work" -o "$out" "$HERE/profile"
-chown -R "$SUDO_USER:" "$out" "$dest"
+[[ -z "${SUDO_USER:-}" ]] || chown -R "$SUDO_USER:" "$out" "$dest"
 echo
 ls -lh "$out"/*.iso
