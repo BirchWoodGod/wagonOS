@@ -43,9 +43,10 @@ jobs:
           mkdir -p repo
           cd repo
           gh release download repo -R "$GITHUB_REPOSITORY" --clobber
-          # the release uses pacman's plain names; build-iso.sh wants repo-add's
-          mv wagonos.db wagonos.db.tar.gz
-          mv wagonos.files wagonos.files.tar.gz
+          # the release uses pacman's plain names; build-iso.sh also wants repo-add's.
+          # Keep both: the installer's pacman reads wagonos.db (a mv left the ISO without it)
+          cp wagonos.db wagonos.db.tar.gz
+          cp wagonos.files wagonos.files.tar.gz
           ls -l
 
       - name: Build
