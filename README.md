@@ -66,10 +66,12 @@ Then log out and pick **WagonOS** in Ly.
 **On an Apple Silicon Mac (M1/M2):** install [Asahi Linux](https://asahilinux.org/) with
 [asahi-alarm](https://asahi-alarm.org/) (Arch Linux ARM; it installs from macOS next to it, and
 macOS stays). Then, in the new system: `sudo pacman -S --needed git base-devel`, clone this repo
-and run `./setup.sh` as above. It builds the packages for ARM on the Mac itself; there is no
-prebuilt ARM repo or ISO, so to update WagonOS there: `git pull && ./build-repo.sh && sudo
-pacman -Syu`. It turns on Ly as the login screen if none is set up; if one is (SDDM, ...), it
-prints how to switch. Differences from a PC:
+and run `./setup.sh` as above. It installs the ARM packages from the
+[`repo-aarch64` release](https://github.com/BirchWoodGod/wagonOS/releases/tag/repo-aarch64),
+which GitHub Actions rebuilds on every push to `main`, so updates come with `sudo pacman -Syu`
+like on a PC (`--build-here` builds them on the Mac instead). There's no ISO for Macs: they only
+boot what the Asahi installer sets up. setup.sh turns on Ly as the login screen if none is set
+up; if one is (SDDM, ...), it prints how to switch. Differences from a PC:
 
 - The **Gaming** bundle is Steam (x86 Steam run through FEX, from the asahi-alarm repo), Lutris and
   Prism Launcher; no Wine, MangoHud or 32-bit libraries. **Chat** (Discord) and **Handheld** aren't
@@ -102,6 +104,7 @@ Small packages that just pull in a set of apps. Install or remove them any time 
 | `iso/` | archiso profile, the `wagon-install` installer, `build-iso.sh`, `test-vm.sh` |
 | `build-repo.sh` | Compiles `suckless/` and builds all packages into a pacman repo (`repo/`, not in git) |
 | `release.sh` | Publishes the repo (`./release.sh repo`) or the newest ISO (`./release.sh iso`) on GitHub |
+| `ci/build-aarch64.sh`, `.github/workflows/aarch64.yml` | Build the ARM packages in Arch Linux ARM on GitHub and publish `repo-aarch64` |
 | `setup.sh` | Turns an existing Manjaro install into WagonOS (see above) |
 
 ## Building

@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # WagonOS setup: turn an existing Manjaro install into WagonOS.
-# Also runs on Arch Linux ARM (Apple Silicon Macs with Asahi Linux, see README): the
-# packages are built for this machine's CPU, and apps that don't exist there are left out.
+# Also runs on Arch Linux ARM (Apple Silicon Macs with Asahi Linux, see README). There the
+# packages come from the "repo-aarch64" GitHub release (built by GitHub Actions), and apps
+# that don't exist for ARM are left out.
 #
 # Run it as yourself (NOT with sudo in front). It asks for your password once.
 #
-#   ./setup.sh [--dry-run] [--debloat] [--github]
+#   ./setup.sh [--dry-run] [--debloat] [--github] [--build-here]
 #
 #   --dry-run   show every step and command, change nothing
 #   --debloat   also remove Ollama and the bloat list below (steps 4-5). Off by default:
 #               it uninstalls Flatpak and all its apps, printing (CUPS), Samba/NFS, ...
 #   --github    also do the GitHub steps (7-9): login, git identity, SSH key, clone repos
+#   --build-here  ARM only: build the packages on this machine (./repo) instead of using the
+#               repo-aarch64 release, e.g. to try changes before they're pushed. (PCs always do.)
 #
 # Always (needs your password):
 #   1. Full system update (pacman -Syu)
@@ -45,10 +48,7 @@ set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$HERE/repo"
-REPO_BLOCK="
-[wagonos]
-SigLevel = Optional TrustAll
-Server = file://$REPO"
+ARM_RELEASE=https://github.com/BirchWoodGod/wagonOS/releases/download/repo-aarch64
 CLONES="$HOME/claude-workspace/github"
 GH_USER=BirchWoodGod      # whose public repos to clone when not logged in to GitHub
 EXTRA_REPOS=(ChupathingyCE/chupathingyce)
@@ -70,13 +70,14 @@ PROTECT=(base sudo pacman systemd glibc bash zsh git openssh github-cli zip unzi
          manjaro-system linux612 linux618 mesa vulkan-radeon lib32-vulkan-radeon python
          steam firefox discord)
 
-DRY=0 DEBLOAT=0 GITHUB=0
+DRY=0 DEBLOAT=0 GITHUB=0 BUILD_HERE=0
 for arg in "$@"; do
 	case "$arg" in
 		--dry-run) DRY=1 ;;
 		--debloat) DEBLOAT=1 ;;
 		--github)  GITHUB=1 ;;
-		*) echo "usage: $0 [--dry-run] [--debloat] [--github]" >&2; exit 2 ;;
+		--build-here) BUILD_HERE=1 ;;
+		*) echo "usage: $0 [--dry-run] [--debloat] [--github] [--build-here]" >&2; exit 2 ;;
 	esac
 done
 
@@ -99,12 +100,23 @@ case "$distro" in
 	*) die "this is not Manjaro or Arch Linux ARM ($distro)" ;;
 esac
 [[ ! -e /var/lib/pacman/db.lck ]] || die "pacman is busy (another update is running). Wait for it, then run this again."
-need=(sudo pacman curl git makepkg repo-add make cc xdg-user-dirs-update install)
+# Where pacman gets the WagonOS packages: built here (./repo), or on ARM the GitHub release.
+server="file://$REPO"
+[[ "$(uname -m)" != aarch64 ]] || (( BUILD_HERE )) || server="$ARM_RELEASE"
+REPO_BLOCK="
+[wagonos]
+SigLevel = Optional TrustAll
+Server = $server"
+need=(sudo pacman curl git xdg-user-dirs-update install)
+[[ "$server" != file://* ]] || need+=(makepkg repo-add make cc)
 (( ! GITHUB )) || need+=(gh ssh-keygen)
 for c in "${need[@]}"; do
 	command -v "$c" >/dev/null 2>&1 || die "missing program: $c"
 done
-if [[ ! -f "$REPO/wagonos.db.tar.gz" ]]; then
+if [[ "$server" != file://* ]]; then
+	curl -fsSL --max-time 30 -o /dev/null "$server/wagonos.db" \
+		|| die "can't reach the WagonOS ARM packages ($server). Check the internet connection, or use --build-here."
+elif [[ ! -f "$REPO/wagonos.db.tar.gz" ]]; then
 	info "the WagonOS package repo isn't built yet; building it now ($REPO)"
 	run "$HERE/build-repo.sh"
 fi
@@ -154,6 +166,8 @@ step "2/9 WagonOS packages from the WagonOS pacman repo"
 # From now on WagonOS updates come with a normal 'sudo pacman -Syu'.
 if grep -q '^\[wagonos\]' /etc/pacman.conf; then
 	info "the [wagonos] repo is already in /etc/pacman.conf"
+	cur="$(sed -n '/^\[wagonos\]/,/^\[/s/^Server *= *//p' /etc/pacman.conf | head -n1)"
+	[[ "$cur" == "$server" ]] || warn "it uses $cur, not $server; edit /etc/pacman.conf to switch"
 else
 	info "adding the [wagonos] repo to /etc/pacman.conf"
 	printf '    $ (append [wagonos] repo to /etc/pacman.conf)\n'

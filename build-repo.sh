@@ -15,7 +15,8 @@ for w in doomfire xmatrix xcolormix xgameoflife xblackhole xstarfield xrain xfir
 	install -m755 "suckless/wallpapers/$w/$w" "packages/wagonos-desktop/$w"
 done
 install -m644 suckless/wallpapers/xblackhole/ATTRIBUTION packages/wagonos-desktop/xblackhole-ATTRIBUTION
-export PKGDEST="$HERE/repo" SRCDEST="$HERE/build/src" BUILDDIR="$HERE/build"
+# (.pkg.tar.zst everywhere: Arch Linux ARM's makepkg.conf would make .pkg.tar.xz)
+export PKGDEST="$HERE/repo" SRCDEST="$HERE/build/src" BUILDDIR="$HERE/build" PKGEXT=.pkg.tar.zst
 mkdir -p "$PKGDEST" "$SRCDEST"
 for p in oh-my-posh wagonos-desktop wagonos-settings wagonos-bundles; do
 	(cd "packages/$p" && makepkg -f -d --noconfirm >/dev/null)
