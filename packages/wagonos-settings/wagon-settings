@@ -350,6 +350,17 @@ power_menu() {
 	esac
 }
 
+# ------------------------------------------------------------ screens (wagon-display)
+displays_menu() {
+	local choice
+	choice="$(printf '%s\n' "Resolution, refresh rate, rotation" "Arrange several screens (arandr)" \
+		| menu -p "Displays")" || return 0
+	case "$choice" in
+		"Resolution"*) ${WAGON_DISPLAY:-wagon-display} ;;   # asks to keep each change for 15 s
+		"Arrange"*)    launch arandr ;;
+	esac
+}
+
 # ------------------------------------------------------------ main menu
 dnd_label="Notifications: on (turn off)"
 [[ "$(dunstctl is-paused 2>/dev/null)" == true ]] && dnd_label="Notifications: off (turn on)"
@@ -371,7 +382,7 @@ case "$choice" in
 	"Network and Wi-Fi")  launch wagon-network ;;
 	"Bluetooth")          launch wagon-bluetooth ;;
 	"Sound")              launch wagon-audio ;;
-	"Displays")           launch arandr ;;
+	"Displays")           displays_menu ;;
 	"Launcher apps")      launcher_menu ;;
 	"Notifications: "*)   notifications_toggle ;;
 	"Keyboard shortcuts") launch wagon-keys ;;

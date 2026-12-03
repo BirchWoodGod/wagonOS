@@ -19,6 +19,8 @@ xrandr --prop 2>/dev/null | while IFS= read -r line; do
 			;;
 	esac
 done
+# the resolution, refresh rate and rotation you picked (wagon display) win over the defaults
+command -v wagon-display >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ] && wagon-display apply
 # touchscreens and pens follow the rotated screen (ones that show up later: wagon-touch watch)
 command -v wagon-touch >/dev/null 2>&1 && wagon-touch map
 exit 0

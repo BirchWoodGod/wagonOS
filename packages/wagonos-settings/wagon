@@ -7,6 +7,7 @@
 #   wagon remove  <name...>   uninstall (and what was only there for it)
 #   wagon search  <term>      search the repos and the AUR
 #   wagon info    <name>      where a package comes from, and its version
+#   wagon display             screen resolution, refresh rate, rotation (wagon display help)
 #
 # AUR builds happen in ~/.cache/wagon/aur/<package> as you, never as root. The built
 # packages are installed with pacman, so pacman knows about everything.
@@ -24,6 +25,7 @@ die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 ask()  { (( YES )) && return 0; local a; read -r -p "$1 [Y/n] " a; [[ ! "$a" =~ ^[nN] ]]; }
 run()  { if (( DRY )); then printf '   would run: %s\n' "$*"; else "$@"; fi; }
 
+[[ "${1:-}" == display ]] && { shift; exec wagon-display "$@"; }
 (( EUID != 0 )) || die "run wagon as yourself, not with sudo (it asks for your password when needed)"
 
 in_repos()  { pacman -Si -- "$1" >/dev/null 2>&1 || pacman -Sg -- "$1" >/dev/null 2>&1; }
@@ -207,7 +209,7 @@ while [[ "${1:-}" == -* ]]; do
 	case "$1" in
 		-n|--dry-run) DRY=1 ;;
 		-y|--yes)     YES=1 ;;
-		-h|--help)    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h|--help)    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) die "unknown option $1" ;;
 	esac
 	shift
@@ -219,5 +221,5 @@ case "$command" in
 	remove|rm)  cmd_remove "$@" ;;
 	search|s)   cmd_search "$@" ;;
 	info)       cmd_info "$@" ;;
-	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
