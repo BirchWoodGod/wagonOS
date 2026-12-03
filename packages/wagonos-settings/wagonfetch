@@ -128,10 +128,15 @@ if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
 	# ---- background mode: keep animating while you type (zsh hooks stop it) ----
 	printf '\n\n\n\e[3A'                                  # make room for the prompt now, so it won't scroll
 	pos=""
+	# Echo off BEFORE asking: `read -s` only turns it off once it starts, and a terminal that
+	# answers sooner (often in a VM) gets its answer echoed as ^[[16;1R above the prompt.
+	tty_mode="$(stty -g < /dev/tty 2>/dev/null)" || tty_mode=""
+	stty -echo -icanon < /dev/tty 2>/dev/null
 	printf '\e[6n' > /dev/tty                             # terminal answers ESC[row;colR
 	# (3 s: right after login the terminal can be slow to answer, and an answer that comes
 	# after we stop waiting would be typed onto the prompt)
 	IFS= read -rs -d R -t 3 pos < /dev/tty || true
+	[[ -n "$tty_mode" ]] && stty "$tty_mode" < /dev/tty 2>/dev/null
 	cur_row="${pos#*[}"; cur_row="${cur_row%%;*}"
 	[[ "$cur_row" =~ ^[0-9]+$ ]] || exit 0
 	logo_row=$(( cur_row - lines + 1 ))                   # fastfetch puts the logo 1 line down
@@ -149,7 +154,7 @@ if [[ -n "${WAGONFETCH_HOOKS:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
 			sleep 0.12
 		done
 		kill "$FX_PID" 2>/dev/null
-		rm -f "$pidfile"
+		rm -f "$pidfile" "$pidfile.row"
 	) &
 	printf '%s\n' "$!" > "$pidfile"
 	rm -f "$pidfile.row"
