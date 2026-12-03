@@ -1,0 +1,323 @@
+#!/usr/bin/python3 -I
+"""wagon display - screen resolution, refresh rate and rotation.
+
+  wagon display                      pick a screen and change it (menus)
+  wagon display list                 the screens, their current and possible settings
+  wagon display set OUTPUT [--mode WxH] [--rate HZ] [--rotate normal|left|right|inverted] [--yes]
+                                     change a screen; you get 15 seconds to keep it, otherwise
+                                     it goes back (--yes: keep without asking)
+  wagon display apply                put the saved settings back (done at login)
+  wagon display forget [OUTPUT]      drop the saved settings (back to automatic)
+
+Saved settings: ~/.config/wagonos/displays.conf. Touchscreens and pens follow the screen
+(wagon-touch map).
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ENV = os.environ
+CONF = os.path.join(ENV.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "wagonos/displays.conf")
+XRANDR = ENV.get("WAGON_XRANDR", "xrandr")
+ROTATIONS = ("normal", "left", "right", "inverted")
+ROT_LABEL = {"normal": "Normal", "left": "Left (turned 90° left)", "right": "Right (turned 90° right)",
+             "inverted": "Upside down"}
+CONFIRM_SECONDS = 15
+
+
+def die(msg):
+    print(f"wagon display: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def xr(*args, check=True):
+    r = subprocess.run([XRANDR, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip() or f"xrandr {' '.join(args)} failed")
+    return r.stdout
+
+
+# ------------------------------------------------------------------ reading xrandr
+def outputs():
+    """{name: {connected, primary, geometry, rotation, mode, rate, modes: {WxH: [rates]}, preferred}}"""
+    out, cur = {}, None
+    for line in xr("--current").splitlines():
+        m = re.match(r"^(\S+) (connected|disconnected)( primary)?(?: (\d+x\d+\+\d+\+\d+))?(?: (normal|left|right|inverted))? ?\(", line)
+        if m:
+            cur = {"name": m.group(1), "connected": m.group(2) == "connected", "primary": bool(m.group(3)),
+                   "geometry": m.group(4), "rotation": m.group(5) or "normal", "mode": None, "rate": None,
+                   "modes": {}, "preferred": None}
+            out[cur["name"]] = cur
+            continue
+        m = re.match(r"^\s+(\d+x\d+\S*)\s+(\d.*)$", line)
+        if m and cur is not None:
+            name = m.group(1)
+            rates = cur["modes"].setdefault(name, [])
+            for r in re.findall(r"(\d+\.\d+)([ *+]*)", m.group(2)):
+                if r[0] not in rates:
+                    rates.append(r[0])
+                if "*" in r[1]:
+                    cur["mode"], cur["rate"] = name, r[0]
+                if "+" in r[1] and not cur["preferred"]:
+                    cur["preferred"] = name
+    return out
+
+
+def size_key(mode):
+    w, h = re.match(r"(\d+)x(\d+)", mode).groups()
+    return int(w) * int(h), int(w)
+
+
+def describe(o):
+    if not o["connected"]:
+        return f"{o['name']}: not connected"
+    if not o["mode"]:
+        return f"{o['name']}: off"
+    return f"{o['name']}: {o['mode']} at {float(o['rate']):g} Hz, {o['rotation']}" + (" (main)" if o["primary"] else "")
+
+
+# ------------------------------------------------------------------ saved settings
+def load_saved():
+    saved = {}
+    try:
+        with open(CONF) as f:
+            for line in f:
+                w = line.split("#", 1)[0].split()
+                if len(w) >= 4:
+                    saved[w[0]] = {"mode": w[1], "rate": w[2], "rotation": w[3]}
+    except OSError:
+        pass
+    return saved
+
+
+def save(name, mode, rate, rotation):
+    saved = load_saved()
+    saved[name] = {"mode": mode, "rate": rate, "rotation": rotation}
+    write_saved(saved)
+
+
+def write_saved(saved):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    tmp = CONF + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("# WagonOS screens (wagon display): put back at login. output mode rate rotation\n")
+        for n, s in sorted(saved.items()):
+            f.write(f"{n} {s['mode']} {s['rate']} {s['rotation']}\n")
+    os.replace(tmp, CONF)
+
+
+# ------------------------------------------------------------------ changing
+def after_change():
+    """touch follows the screen; dwm re-reads the layout (bar size)"""
+    if shutil.which("wagon-touch"):
+        subprocess.run(["wagon-touch", "map"], capture_output=True)
+    if ENV.get("WAGON_TEST"):
+        return
+    dwm = shutil.which("dwm")
+    try:
+        if dwm and b"_DWM_TAGS" in open(dwm, "rb").read():
+            subprocess.run(["pkill", "-HUP", "-u", str(os.getuid()), "-x", "dwm"], capture_output=True)
+    except OSError:
+        pass
+
+
+def apply_one(name, mode, rate, rotation):
+    args = ["--output", name, "--mode", mode]
+    if rate:
+        args += ["--rate", rate]
+    args += ["--rotate", rotation]
+    xr(*args)
+
+
+def ask_keep(menu_mode):
+    """True if the user keeps the new settings within 15 s"""
+    if not menu_mode and sys.stdin.isatty():
+        print(f"Keep these settings? [y/N] (going back in {CONFIRM_SECONDS} s) ", end="", flush=True)
+        import select
+        r, _, _ = select.select([sys.stdin], [], [], CONFIRM_SECONDS)
+        if not r:
+            print()
+            return False
+        return sys.stdin.readline().strip().lower() in ("y", "yes")
+    try:
+        choice = menu(["Keep these settings", "Go back"],
+                      f"Keep these settings? Going back in {CONFIRM_SECONDS} s", timeout=CONFIRM_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return choice == "Keep these settings"
+
+
+def change(name, mode=None, rate=None, rotation=None, yes=False, menu_mode=False):
+    o = outputs().get(name)
+    if not o or not o["connected"]:
+        die(f"no connected screen called {name}")
+    old = (o["mode"], o["rate"], o["rotation"])
+    mode = mode or o["mode"] or o["preferred"]
+    if mode not in o["modes"]:
+        die(f"{name} can't do {mode} (it can: {', '.join(o['modes'])})")
+    rates = o["modes"][mode]
+    if rate:
+        rate = min(rates, key=lambda r: abs(float(r) - float(rate)))   # 144 -> 144.11
+    elif mode == o["mode"] and o["rate"] in rates:
+        rate = o["rate"]
+    else:
+        rate = max(rates, key=float)
+    rotation = rotation or o["rotation"]
+    if rotation not in ROTATIONS:
+        die(f"rotation is one of {', '.join(ROTATIONS)}")
+    try:
+        apply_one(name, mode, rate, rotation)
+    except RuntimeError as e:
+        die(f"couldn't change {name}: {e}")
+    after_change()
+    if yes or ask_keep(menu_mode):
+        save(name, mode, rate, rotation)
+        print(f"{name}: {mode} at {float(rate):g} Hz, {rotation} (saved)")
+        return True
+    if old[0]:
+        try:
+            apply_one(name, old[0], old[1], old[2])
+        except RuntimeError as e:
+            die(f"couldn't go back: {e}")
+        after_change()
+    print(f"{name}: back to {old[0]} at {float(old[1] or 0):g} Hz, {old[2]}")
+    return False
+
+
+def cmd_apply():
+    saved = load_saved()
+    if not saved:
+        return
+    outs = outputs()
+    changed = False
+    for name, s in saved.items():
+        o = outs.get(name)
+        if not o or not o["connected"] or s["mode"] not in o["modes"]:
+            continue
+        if (o["mode"], o["rate"], o["rotation"]) == (s["mode"], s["rate"], s["rotation"]):
+            continue
+        rate = s["rate"] if s["rate"] in o["modes"][s["mode"]] else None
+        try:
+            apply_one(name, s["mode"], rate, s["rotation"])
+            changed = True
+        except RuntimeError as e:
+            print(f"wagon display: {name}: {e}", file=sys.stderr)
+    if changed and shutil.which("wagon-touch"):
+        subprocess.run(["wagon-touch", "map"], capture_output=True)
+
+
+# ------------------------------------------------------------------ menus
+def menu(items, prompt, timeout=None):
+    cmd = ENV.get("WAGON_MENU")
+    argv = cmd.split() if cmd else ["wagon-dmenu", "-i", "-l", "20"]
+    r = subprocess.run(argv + ["-p", prompt], input="\n".join(items) + "\n", capture_output=True,
+                       text=True, timeout=timeout)
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip()
+
+
+def menu_main():
+    while True:
+        outs = [o for o in outputs().values() if o["connected"]]
+        if not outs:
+            die("no screens found")
+        if len(outs) == 1:
+            o = outs[0]
+        else:
+            pick = menu([describe(o) for o in outs], "Which screen?")
+            if not pick:
+                return
+            o = next((x for x in outs if describe(x) == pick), None)
+            if not o:
+                return
+        if not screen_menu(o["name"]) or len(outs) == 1:
+            return
+
+
+def screen_menu(name):
+    while True:
+        o = outputs()[name]
+        saved = name in load_saved()
+        items = [f"Resolution (now {o['mode']})", f"Refresh rate (now {float(o['rate'] or 0):g} Hz)",
+                 f"Rotation (now {o['rotation']})"]
+        if saved:
+            items.append("Back to automatic (forget my settings)")
+        pick = menu(items, describe(o))
+        if not pick:
+            return False
+        if pick.startswith("Resolution"):
+            modes = sorted(o["modes"], key=size_key, reverse=True)
+            labels = [m + ("  (recommended)" if m == o["preferred"] else "") + ("  (now)" if m == o["mode"] else "")
+                      for m in modes]
+            p = menu(labels, f"{name}: resolution")
+            if p:
+                change(name, mode=p.split()[0], menu_mode=True)
+        elif pick.startswith("Refresh"):
+            rates = sorted(o["modes"].get(o["mode"], []), key=float, reverse=True)
+            p = menu([f"{float(r):g} Hz" + ("  (now)" if r == o["rate"] else "") for r in rates],
+                     f"{name}: refresh rate at {o['mode']}")
+            if p:
+                change(name, rate=p.split()[0], menu_mode=True)
+        elif pick.startswith("Rotation"):
+            p = menu([ROT_LABEL[r] for r in ROTATIONS], f"{name}: rotation")
+            rot = next((r for r in ROTATIONS if ROT_LABEL[r] == p), None)
+            if rot:
+                change(name, rotation=rot, menu_mode=True)
+        elif pick.startswith("Back to automatic"):
+            cmd_forget([name])
+            if shutil.which("wagon-rotate"):
+                xr("--output", name, "--auto", check=False)
+                subprocess.run(["wagon-rotate"], capture_output=True)   # panel orientation again
+            after_change()
+
+
+def cmd_forget(args):
+    saved = load_saved()
+    for n in (args or list(saved)):
+        saved.pop(n, None)
+    write_saved(saved)
+
+
+def main():
+    args = sys.argv[1:]
+    if not ENV.get("DISPLAY"):
+        die("no X display here")
+    cmd = args.pop(0) if args else "menu"
+    if cmd == "menu":
+        menu_main()
+    elif cmd == "list":
+        for o in outputs().values():
+            if not o["connected"]:
+                continue
+            print(describe(o))
+            for m in sorted(o["modes"], key=size_key, reverse=True):
+                print(f"   {m:>11}  " + "  ".join(f"{float(r):g}" for r in o["modes"][m]))
+    elif cmd == "set":
+        if not args:
+            die("usage: wagon display set OUTPUT [--mode WxH] [--rate HZ] [--rotate R] [--yes]")
+        name, opts = args.pop(0), {"yes": False}
+        while args:
+            a = args.pop(0)
+            if a == "--yes":
+                opts["yes"] = True
+            elif a in ("--mode", "--rate", "--rotate") and args:
+                opts[{"--mode": "mode", "--rate": "rate", "--rotate": "rotation"}[a]] = args.pop(0)
+            else:
+                die(f"unknown option {a}")
+        ok = change(name, **opts)
+        sys.exit(0 if ok else 1)
+    elif cmd == "apply":
+        cmd_apply()
+    elif cmd == "forget":
+        cmd_forget(args)
+    elif cmd in ("-h", "--help", "help"):
+        print(__doc__.strip())
+    else:
+        die(f"unknown command {cmd} (wagon display help)")
+
+
+if __name__ == "__main__":
+    main()

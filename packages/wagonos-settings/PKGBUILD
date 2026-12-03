@@ -1,7 +1,7 @@
 # WagonOS: system settings + the app list (installing this pulls in every WagonOS app)
 pkgname=wagonos-settings
 pkgver=1.0.0
-pkgrel=37
+pkgrel=38
 install=wagonos-settings.install
 backup=('etc/wagon/ai-sandbox.conf')
 pkgdesc="WagonOS defaults: zsh + oh-my-posh, settings menu, key helper, wagonfetch, AI agent sandbox, app list"

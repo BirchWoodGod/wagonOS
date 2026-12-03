@@ -8,6 +8,7 @@
 #   wagon search  <term>      search the repos and the AUR
 #   wagon info    <name>      where a package comes from, and its version
 #   wagon ai ...              AI coding agents run sandboxed (wagon ai help)
+#   wagon display             screen resolution, refresh rate, rotation (wagon display help)
 #
 # AUR builds happen in ~/.cache/wagon/aur/<package> as you, never as root. The built
 # packages are installed with pacman, so pacman knows about everything.
@@ -26,6 +27,7 @@ ask()  { (( YES )) && return 0; local a; read -r -p "$1 [Y/n] " a; [[ ! "$a" =~ 
 run()  { if (( DRY )); then printf '   would run: %s\n' "$*"; else "$@"; fi; }
 
 [[ "${1:-}" == ai ]] && { shift; exec wagon-ai "$@"; }
+[[ "${1:-}" == display ]] && { shift; exec wagon-display "$@"; }
 (( EUID != 0 )) || die "run wagon as yourself, not with sudo (it asks for your password when needed)"
 
 in_repos()  { pacman -Si -- "$1" >/dev/null 2>&1 || pacman -Sg -- "$1" >/dev/null 2>&1; }
