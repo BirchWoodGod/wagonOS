@@ -3,7 +3,7 @@
 pkgbase=wagonos-bundles
 pkgname=(wagonos-gaming wagonos-creator wagonos-dev wagonos-chat wagonos-handheld)
 pkgver=1.0.0
-pkgrel=5
+pkgrel=6
 # x86_64 = Manjaro PCs. aarch64 = Apple Silicon Macs on Asahi (Arch Linux ARM), where some
 # apps don't exist: there Steam comes from the asahi-alarm repo (x86 Steam run through FEX),
 # and Chat (Discord) and Handheld (AMD handhelds) aren't built.
@@ -32,7 +32,7 @@ package_wagonos-handheld() {
   arch=('x86_64')
   pkgdesc="WagonOS Handheld: controller support, touch gestures, on-screen keyboard, power control, tilt sensor, Steam gaming mode"
   depends=('wagonos-gaming' 'inputplumber' 'ryzenadj' 'iio-sensor-proxy' 'gamescope'
-           'onboard' 'touchegg')
+           'onboard' 'touchegg' 'power-profiles-daemon')
   install=wagonos-handheld.install
   install -Dm644 "${srcdir}/touchegg.conf" "${pkgdir}/etc/xdg/touchegg/touchegg.conf"
   install -Dm644 "${srcdir}/91_wagonos-handheld.gschema.override" "${pkgdir}/usr/share/glib-2.0/schemas/91_wagonos-handheld.gschema.override"

@@ -1,0 +1,2 @@
+# WagonOS: charger plugged in or out: some firmware resets the TDP then, so set it again.
+SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", TAG+="systemd", RUN+="/usr/bin/systemctl --no-block start wagonos-power.service"

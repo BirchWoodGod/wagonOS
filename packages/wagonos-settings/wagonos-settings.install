@@ -6,5 +6,13 @@ _wagon_skel() {
 		[ -e "/etc/skel/$f" ] || cp -p "/usr/share/wagonos/skel/$f" "/etc/skel/$f"
 	done
 }
-post_install() { _wagon_skel; }
-post_upgrade() { _wagon_skel; }
+# Power settings (charge limit, TDP) are set again at every boot; the service does nothing
+# until something is changed in Super+S -> Power and battery.
+_wagon_power() {
+	systemctl enable wagonos-power.service >/dev/null 2>&1 || true
+	# power profiles (installed on laptops/handhelds): start it on boot
+	[ -e /usr/lib/systemd/system/power-profiles-daemon.service ] && { systemctl enable power-profiles-daemon.service >/dev/null 2>&1 || true; }
+	return 0
+}
+post_install() { _wagon_skel; _wagon_power; }
+post_upgrade() { _wagon_skel; _wagon_power; }

@@ -32,6 +32,17 @@ if command -v onboard >/dev/null 2>&1 && xinput list --name-only 2>/dev/null | g
 	onboard >/dev/null 2>&1 &
 fi
 
+# Touch scrolling: one-finger drags scroll (wheel events) in apps that don't handle touch
+# themselves (st, Qt apps, ...). Off/on and options: Super+S -> Touch screen.
+if command -v wagon-tscroll >/dev/null 2>&1 && wagon-tscroll --check 2>/dev/null \
+	&& ! pgrep -u "$uid" -x wagon-tscroll >/dev/null 2>&1; then
+	wagon-tscroll >/dev/null 2>&1 &
+fi
+
+# Power settings (laptops, handhelds): screen off, dimming, sleep and low-battery timers.
+# Does nothing on desktops unless you changed something in Super+S -> Power and battery.
+command -v wagon-power >/dev/null 2>&1 && { wagon-power apply >/dev/null 2>&1 & }
+
 # Game controllers drive the desktop: hold Home + a button (wagon-pad --help)
 if command -v wagon-pad >/dev/null 2>&1 && python3 -c 'import evdev' 2>/dev/null && ! running 'wagon-pad'; then
 	wagon-pad >/dev/null 2>&1 &
