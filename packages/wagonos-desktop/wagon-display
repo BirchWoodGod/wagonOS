@@ -5,12 +5,16 @@
   wagon display list                 the screens, their current and possible settings
   wagon display set OUTPUT [--mode WxH] [--rate HZ] [--rotate normal|left|right|inverted] [--yes]
                                      change a screen; you get 15 seconds to keep it, otherwise
-                                     it goes back (--yes: keep without asking)
+                                     it goes back (--yes: keep without asking). WxH is the size
+                                     as you see it: 1920x1080 on a turned (left/right) 1080x1920
+                                     panel like the AYANEO Flip's
   wagon display apply                put the saved settings back (done at login)
   wagon display forget [OUTPUT]      drop the saved settings (back to automatic)
 
-Saved settings: ~/.config/wagonos/displays.conf. Touchscreens and pens follow the screen
-(wagon-touch map).
+Turned screens (left/right) list their sizes the way you see them. Sizes the panel can only
+show the other way round are made by scaling its native mode (xrandr --scale), so the
+picture stays the right way up. Saved settings: ~/.config/wagonos/displays.conf. Touchscreens
+and pens follow the screen (wagon-touch map).
 """
 import os
 import re
@@ -62,12 +66,108 @@ def outputs():
                     cur["mode"], cur["rate"] = name, r[0]
                 if "+" in r[1] and not cur["preferred"]:
                     cur["preferred"] = name
+    for o in out.values():
+        o["scale"] = None
+        if o["mode"] and o["geometry"]:
+            gw, gh = (int(v) for v in re.match(r"(\d+)x(\d+)", o["geometry"]).groups())
+            w, h, _ = dims(o["mode"])
+            if (gw, gh) != seen_as(w, h, o["rotation"]):
+                o["scale"] = f"{gw}x{gh}"    # scaled (--scale, or another transform)
     return out
 
 
+def dims(mode):
+    """'1080x1920' -> (1080, 1920, ''); '1920x1080i' -> (1920, 1080, 'i')"""
+    m = re.match(r"(\d+)x(\d+)(.*)", mode)
+    return int(m.group(1)), int(m.group(2)), m.group(3)
+
+
 def size_key(mode):
-    w, h = re.match(r"(\d+)x(\d+)", mode).groups()
-    return int(w) * int(h), int(w)
+    w, h, _ = dims(mode)
+    return w * h, w
+
+
+def sideways(rotation):
+    return rotation in ("left", "right")
+
+
+def seen_as(w, h, rotation):
+    """the size you see: a turned screen swaps width and height"""
+    return (h, w) if sideways(rotation) else (w, h)
+
+
+def native(o):
+    return o["preferred"] or max(o["modes"], key=size_key)
+
+
+# ------------------------------------------------------------------ sizes as you see them
+def choices(o, rotation=None):
+    """Resolutions for this screen as you see them at `rotation` (default: the current one),
+    native first: [{size: 'WxH', mode: real xrandr mode, scale: 'WxH' or None, native: bool}].
+    A panel mounted sideways (AYANEO Flip: 1080x1920, turned left) also offers landscape-shaped
+    modes like 1920x1080 or 1280x720. Turned, those would come out portrait and squashed, so
+    they're made from the native mode, scaled (xrandr --scale) to that size instead."""
+    rotation = rotation or o["rotation"]
+    nat = native(o)
+    nw, nh, _ = dims(nat)
+    out, have = [], set()
+
+    def add(size, mode, scale):
+        if size not in have:
+            have.add(size)
+            out.append({"size": size, "mode": mode, "scale": scale, "native": mode == nat and not scale})
+
+    w, h = seen_as(nw, nh, rotation)
+    add(f"{w}x{h}{dims(nat)[2]}", nat, None)
+    other_way = []
+    for m in sorted(o["modes"], key=size_key, reverse=True):
+        mw, mh, suffix = dims(m)
+        if sideways(rotation) and mw != mh and (mw > mh) != (nw > nh):
+            other_way.append(m)          # shaped like the turned screen already: scale the native mode
+            continue
+        w, h = seen_as(mw, mh, rotation)
+        add(f"{w}x{h}{suffix}", m, None)
+    for m in other_way:
+        mw, mh, suffix = dims(m)
+        if suffix:                       # interlaced and the like: not worth scaling
+            continue
+        sw, sh = seen_as(nw, nh, rotation)
+        if (mw, mh) == (sw, sh) or mw > sw or mh > sh:
+            continue                     # the native mode turned is this size already / no upscaling
+        add(f"{mw}x{mh}", nat, f"{mw}x{mh}")
+    return out
+
+
+def normalize(o, mode, rotation, scale):
+    """(mode, scale) that shows `mode` the right way up at `rotation`. A turned screen running a
+    mode shaped the other way (what older wagon display picked on the AYANEO: 1920x1080 on a
+    1080x1920 panel turned left, i.e. a sideways, squashed picture) becomes the native mode,
+    scaled to that size."""
+    if scale or not mode or not sideways(rotation) or mode not in o["modes"]:
+        return mode, scale
+    mw, mh, _ = dims(mode)
+    nw, nh, _ = dims(native(o))
+    if mw == mh or (mw > mh) == (nw > nh):
+        return mode, scale
+    c = next((c for c in choices(o, rotation) if c["size"] == f"{mw}x{mh}"), None)
+    return (c["mode"], c["scale"]) if c else (native(o), None)
+
+
+def size_now(o):
+    if not o["mode"]:
+        return None
+    if o["scale"]:
+        return o["scale"]
+    w, h, suffix = dims(o["mode"])
+    w, h = seen_as(w, h, o["rotation"])
+    return f"{w}x{h}{suffix}"
+
+
+def choice_label(o, c):
+    tags = ["native" if c["native"] else "scaled"]
+    if (c["mode"], c["scale"]) == (o["mode"], o["scale"]):
+        tags.append("now")
+    return f"{c['size']}  ({', '.join(tags)})"
 
 
 def describe(o):
@@ -75,7 +175,8 @@ def describe(o):
         return f"{o['name']}: not connected"
     if not o["mode"]:
         return f"{o['name']}: off"
-    return f"{o['name']}: {o['mode']} at {float(o['rate']):g} Hz, {o['rotation']}" + (" (main)" if o["primary"] else "")
+    size = size_now(o) + (" (scaled)" if o["scale"] or o["mode"] != native(o) else "")
+    return f"{o['name']}: {size} at {float(o['rate']):g} Hz, {o['rotation']}" + (" (main)" if o["primary"] else "")
 
 
 # ------------------------------------------------------------------ saved settings
@@ -86,15 +187,16 @@ def load_saved():
             for line in f:
                 w = line.split("#", 1)[0].split()
                 if len(w) >= 4:
-                    saved[w[0]] = {"mode": w[1], "rate": w[2], "rotation": w[3]}
+                    saved[w[0]] = {"mode": w[1], "rate": w[2], "rotation": w[3],
+                                   "scale": w[4] if len(w) >= 5 and re.fullmatch(r"\d+x\d+", w[4]) else None}
     except OSError:
         pass
     return saved
 
 
-def save(name, mode, rate, rotation):
+def save(name, mode, rate, rotation, scale=None):
     saved = load_saved()
-    saved[name] = {"mode": mode, "rate": rate, "rotation": rotation}
+    saved[name] = {"mode": mode, "rate": rate, "rotation": rotation, "scale": scale}
     write_saved(saved)
 
 
@@ -102,9 +204,9 @@ def write_saved(saved):
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
     tmp = CONF + ".tmp"
     with open(tmp, "w") as f:
-        f.write("# WagonOS screens (wagon display): put back at login. output mode rate rotation\n")
+        f.write("# WagonOS screens (wagon display): put back at login. output mode rate rotation [scale-from]\n")
         for n, s in sorted(saved.items()):
-            f.write(f"{n} {s['mode']} {s['rate']} {s['rotation']}\n")
+            f.write(f"{n} {s['mode']} {s['rate']} {s['rotation']}" + (f" {s['scale']}" if s.get("scale") else "") + "\n")
     os.replace(tmp, CONF)
 
 
@@ -123,11 +225,22 @@ def after_change():
         pass
 
 
-def apply_one(name, mode, rate, rotation):
+def apply_one(name, mode, rate, rotation, scale=None):
+    """one xrandr call with everything: a mode change never drops the rotation (or the other
+    way round), and the scaling is set or cleared with it"""
     args = ["--output", name, "--mode", mode]
     if rate:
         args += ["--rate", rate]
     args += ["--rotate", rotation]
+    if scale:
+        # xrandr's own --scale-from divides by the unturned mode size (1360/1080 x 768/1920 on a
+        # turned 1080x1920 panel: a 2418x432 screen), so work the factors out from the size you see
+        w, h = (int(v) for v in scale.split("x"))
+        mw, mh, _ = dims(mode)
+        sw, sh = seen_as(mw, mh, rotation)
+        args += ["--scale", f"{w / sw:.6f}x{h / sh:.6f}"]
+    else:
+        args += ["--scale", "1x1"]
     xr(*args)
 
 
@@ -149,14 +262,41 @@ def ask_keep(menu_mode):
     return choice == "Keep these settings"
 
 
+def resolve_size(o, size, rotation):
+    """'1280x720' as you see it at `rotation` -> (mode, scale). A real mode name works too."""
+    c = next((c for c in choices(o, rotation) if c["size"] == size), None)
+    if c:
+        return c["mode"], c["scale"]
+    if size in o["modes"]:
+        return normalize(o, size, rotation, None)
+    die(f"{o['name']} can't do {size} (it can: {', '.join(c['size'] for c in choices(o, rotation))})")
+
+
+def describe_set(mode, rate, rotation, scale):
+    w, h, suffix = dims(mode)
+    w, h = seen_as(w, h, rotation)
+    size = f"{scale} (scaled from {mode})" if scale else f"{w}x{h}{suffix}"
+    return f"{size} at {float(rate or 0):g} Hz, {rotation}"
+
+
 def change(name, mode=None, rate=None, rotation=None, yes=False, menu_mode=False):
+    """mode = the size as you see it (or a real mode name). Whatever isn't given stays as it is,
+    rotation included."""
     o = outputs().get(name)
     if not o or not o["connected"]:
         die(f"no connected screen called {name}")
-    old = (o["mode"], o["rate"], o["rotation"])
-    mode = mode or o["mode"] or o["preferred"]
-    if mode not in o["modes"]:
-        die(f"{name} can't do {mode} (it can: {', '.join(o['modes'])})")
+    old = (o["mode"], o["rate"], o["rotation"], o["scale"])
+    rotation = rotation or o["rotation"]
+    if rotation not in ROTATIONS:
+        die(f"rotation is one of {', '.join(ROTATIONS)}")
+    if mode:
+        mode, scale = resolve_size(o, mode, rotation)
+    else:
+        mode = o["mode"] or native(o)
+        # turning from landscape to portrait (or back): a scaled size would come out the
+        # wrong shape, so go back to the real mode
+        scale = o["scale"] if o["mode"] and sideways(rotation) == sideways(o["rotation"]) else None
+        mode, scale = normalize(o, mode, rotation, scale)
     rates = o["modes"][mode]
     if rate:
         rate = min(rates, key=lambda r: abs(float(r) - float(rate)))   # 144 -> 144.11
@@ -164,25 +304,22 @@ def change(name, mode=None, rate=None, rotation=None, yes=False, menu_mode=False
         rate = o["rate"]
     else:
         rate = max(rates, key=float)
-    rotation = rotation or o["rotation"]
-    if rotation not in ROTATIONS:
-        die(f"rotation is one of {', '.join(ROTATIONS)}")
     try:
-        apply_one(name, mode, rate, rotation)
+        apply_one(name, mode, rate, rotation, scale)
     except RuntimeError as e:
         die(f"couldn't change {name}: {e}")
     after_change()
     if yes or ask_keep(menu_mode):
-        save(name, mode, rate, rotation)
-        print(f"{name}: {mode} at {float(rate):g} Hz, {rotation} (saved)")
+        save(name, mode, rate, rotation, scale)
+        print(f"{name}: {describe_set(mode, rate, rotation, scale)} (saved)")
         return True
     if old[0]:
         try:
-            apply_one(name, old[0], old[1], old[2])
+            apply_one(name, *old)
         except RuntimeError as e:
             die(f"couldn't go back: {e}")
         after_change()
-    print(f"{name}: back to {old[0]} at {float(old[1] or 0):g} Hz, {old[2]}")
+        print(f"{name}: back to {describe_set(*old)}")
     return False
 
 
@@ -194,13 +331,14 @@ def cmd_apply():
     changed = False
     for name, s in saved.items():
         o = outs.get(name)
-        if not o or not o["connected"] or s["mode"] not in o["modes"]:
+        if not o or not o["connected"] or s["mode"] not in o["modes"] or s["rotation"] not in ROTATIONS:
             continue
-        if (o["mode"], o["rate"], o["rotation"]) == (s["mode"], s["rate"], s["rotation"]):
+        mode, scale = normalize(o, s["mode"], s["rotation"], s["scale"])
+        rate = s["rate"] if s["rate"] in o["modes"][mode] else None
+        if (o["mode"], o["rotation"], o["scale"]) == (mode, s["rotation"], scale) and rate in (None, o["rate"]):
             continue
-        rate = s["rate"] if s["rate"] in o["modes"][s["mode"]] else None
         try:
-            apply_one(name, s["mode"], rate, s["rotation"])
+            apply_one(name, mode, rate, s["rotation"], scale)
             changed = True
         except RuntimeError as e:
             print(f"wagon display: {name}: {e}", file=sys.stderr)
@@ -241,7 +379,7 @@ def screen_menu(name):
     while True:
         o = outputs()[name]
         saved = name in load_saved()
-        items = [f"Resolution (now {o['mode']})", f"Refresh rate (now {float(o['rate'] or 0):g} Hz)",
+        items = [f"Resolution (now {size_now(o)})", f"Refresh rate (now {float(o['rate'] or 0):g} Hz)",
                  f"Rotation (now {o['rotation']})"]
         if saved:
             items.append("Back to automatic (forget my settings)")
@@ -249,16 +387,16 @@ def screen_menu(name):
         if not pick:
             return False
         if pick.startswith("Resolution"):
-            modes = sorted(o["modes"], key=size_key, reverse=True)
-            labels = [m + ("  (recommended)" if m == o["preferred"] else "") + ("  (now)" if m == o["mode"] else "")
-                      for m in modes]
-            p = menu(labels, f"{name}: resolution")
-            if p:
-                change(name, mode=p.split()[0], menu_mode=True)
+            cs = choices(o)
+            labels = [choice_label(o, c) for c in cs]
+            p = menu(labels, f"{name}: resolution (scaled = less sharp)")
+            c = next((c for c, l in zip(cs, labels) if l == p), None)
+            if c:
+                change(name, mode=c["size"], menu_mode=True)
         elif pick.startswith("Refresh"):
             rates = sorted(o["modes"].get(o["mode"], []), key=float, reverse=True)
             p = menu([f"{float(r):g} Hz" + ("  (now)" if r == o["rate"] else "") for r in rates],
-                     f"{name}: refresh rate at {o['mode']}")
+                     f"{name}: refresh rate at {size_now(o)}")
             if p:
                 change(name, rate=p.split()[0], menu_mode=True)
         elif pick.startswith("Rotation"):
@@ -269,7 +407,7 @@ def screen_menu(name):
         elif pick.startswith("Back to automatic"):
             cmd_forget([name])
             if shutil.which("wagon-rotate"):
-                xr("--output", name, "--auto", check=False)
+                xr("--output", name, "--auto", "--scale", "1x1", check=False)
                 subprocess.run(["wagon-rotate"], capture_output=True)   # panel orientation again
             after_change()
 
@@ -293,8 +431,9 @@ def main():
             if not o["connected"]:
                 continue
             print(describe(o))
-            for m in sorted(o["modes"], key=size_key, reverse=True):
-                print(f"   {m:>11}  " + "  ".join(f"{float(r):g}" for r in o["modes"][m]))
+            for c in choices(o):
+                print(f"   {c['size']:>11}  {'native' if c['native'] else 'scaled':6}  "
+                      + "  ".join(f"{float(r):g}" for r in o["modes"][c["mode"]]))
     elif cmd == "set":
         if not args:
             die("usage: wagon display set OUTPUT [--mode WxH] [--rate HZ] [--rotate R] [--yes]")
