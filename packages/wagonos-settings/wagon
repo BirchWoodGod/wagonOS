@@ -14,6 +14,8 @@
 #   wagon ai ...              AI coding agents run sandboxed (wagon ai help)
 #   wagon display             screen resolution, refresh rate, rotation (wagon display help)
 #   wagon power   [...]       battery, power profile, TDP, sleep (wagon power --help)
+#   wagon touch doctor        why touch scrolling works or not (wagon touch help)
+#   wagon pad     [...]       controller as mouse and keyboard on the desktop (wagon pad help)
 #
 # AUR builds happen in ~/.cache/wagon/aur/<package> as you, never as root. The built
 # packages are installed with pacman, so pacman knows about everything.
@@ -34,6 +36,8 @@ run()  { if (( DRY )); then printf '   would run: %s\n' "$*"; else "$@"; fi; }
 [[ "${1:-}" == ai ]] && { shift; exec wagon-ai "$@"; }
 [[ "${1:-}" == display ]] && { shift; exec wagon-display "$@"; }
 [[ "${1:-}" == apps ]] && { shift; exec wagon-apps "$@"; }
+[[ "${1:-}" == touch ]] && { shift; exec wagon-touch "${@:-help}"; }
+[[ "${1:-}" == pad ]] && { shift; exec wagon-pad "${@:-status}"; }
 (( EUID != 0 )) || die "run wagon as yourself, not with sudo (it asks for your password when needed)"
 
 in_repos()  { pacman -Si -- "$1" >/dev/null 2>&1 || pacman -Sg -- "$1" >/dev/null 2>&1; }
@@ -280,5 +284,5 @@ case "$command" in
 	search|s)   cmd_search "$@" ;;
 	info)       cmd_info "$@" ;;
 	power)      exec wagon-power "$@" ;;
-	*) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
