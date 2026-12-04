@@ -1,0 +1,47 @@
+#!/bin/sh
+# wagon-helpers - start the WagonOS input helpers that must always run, if they aren't yet:
+#   wagon-touch watch   touchscreens: follow the rotated screen, Onboard, touch scrolling
+#   wagon-pad           game controllers: desktop controller mode, Home-button shortcuts
+# dwm runs this each time it starts or reloads, so they run however the desktop was started
+# (WagonOS session, startx, another login manager) and an update fixes a running desktop
+# (updates reload dwm). wagon-autostart runs it at login too. Safe to run any number of times.
+# Log: ~/.cache/wagon/session.log
+[ -n "${DISPLAY:-}" ] || exit 0
+uid=$(id -u)
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/wagon"
+mkdir -p "$cache" 2>/dev/null
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$cache/session.log" 2>/dev/null; }
+
+# the WagonOS environment (Firefox touch, AI sandbox PATH, ...) for the helpers, in case the
+# desktop was started without a login shell
+for f in /etc/profile.d/wagonos*.sh; do [ -r "$f" ] && . "$f"; done
+
+export WAGON_STARTED_BY="${1:-wagon-helpers}"
+
+# touchscreens (the watcher waits for late panels and keeps wagon-tscroll running)
+if command -v wagon-touch >/dev/null 2>&1; then
+	if out=$(wagon-touch start 2>&1); then
+		case "$out" in started*) log "helpers ($WAGON_STARTED_BY): $out" ;; esac
+	else
+		log "helpers ($WAGON_STARTED_BY): wagon-touch: $out"
+	fi
+fi
+
+# game controllers (needs python-evdev, from the Gaming/Handheld bundles)
+pad=$(command -v wagon-pad 2>/dev/null)
+if [ -n "$pad" ] && python3 -c 'import evdev' 2>/dev/null; then
+	pat='^/usr/bin/python3 -I /usr/s?bin/wagon-pad$'
+	# one started before wagon-pad was installed (ctime: before an update) runs old code: replace it
+	now=$(date +%s); mt=$(stat -L -c %Z "$pad" 2>/dev/null || echo 0)
+	for pid in $(pgrep -u "$uid" -f "$pat"); do
+		age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')
+		if [ -n "$age" ] && [ $((now - age)) -lt "$mt" ] && kill "$pid" 2>/dev/null; then
+			log "helpers: stopped wagon-pad $pid (from before the update)"; sleep 0.3
+		fi
+	done
+	if ! pgrep -u "$uid" -f "$pat" >/dev/null 2>&1; then
+		setsid -f wagon-pad >/dev/null 2>&1
+		log "helpers ($WAGON_STARTED_BY): started wagon-pad"
+	fi
+fi
+exit 0

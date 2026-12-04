@@ -1,7 +1,25 @@
 #!/usr/bin/python3 -I
 """wagon-pad - use a game controller on the WagonOS desktop.
 
-Hold the Home button (the AYANEO / Xbox / Steam / PS button) and press:
+DESKTOP CONTROLLER MODE (like the Steam Deck's desktop mode): the controller works as a
+mouse and keyboard. Turn it on/off: hold Select+Start together (or hold Home / the AYA
+button by itself) for a moment; or Super+S -> Controller; or `wagon pad on|off`.
+
+    right stick   move the pointer (faster the further you push; keeps speeding up at the edge)
+    left stick    scroll (up/down and sideways)
+    A or RT       left click (hold to drag)       B or LT   right click
+    R3            middle click (press the pointer stick)
+    L3 (hold)     precise: slow pointer and scrolling (press the scroll stick)
+    D-pad         arrow keys                      X         Enter
+    Y             on-screen keyboard              Start     app launcher (Super+P)
+    Select        next window (like Alt+Tab)      LB / RB   Page Up / Page Down
+"Pointer stick: left" in the settings swaps the two sticks (and L3/R3).
+It gets out of the way by itself while a game or Steam is in front, or while another program
+(a game) reads the controller: games get the controller as usual. The controller is only kept
+from other programs (grabbed) while desktop mode is driving the desktop.
+
+HOME SHORTCUTS (always, also with desktop mode off). Hold Home (the AYANEO / Xbox / Steam
+button) and press:
 
     A        app launcher              (Super+P)
     B        close the window          (Super+Shift+C)
@@ -11,20 +29,30 @@ Hold the Home button (the AYANEO / Xbox / Steam / PS button) and press:
     D-pad    workspace 1 / 2 / 3 / 4   (up / right / down / left)
     Start    keyboard shortcuts help   (Super+/)
     Select   on-screen keyboard
-    R3       mouse mode on/off: the right stick moves the pointer,
-             RT clicks, LT right-clicks, the left stick scrolls
+    R3       desktop controller mode on/off
 
-AYANEO handhelds: the AYA button works as Home (tap it alone for the app launcher),
-LC shows/hides the on-screen keyboard and RC opens WagonOS Settings.
-
+AYANEO handhelds: the AYA button works as Home (tap it alone for the app launcher, hold it
+for desktop mode on/off), LC shows/hides the on-screen keyboard and RC opens WagonOS Settings.
 While a menu is open (launcher, Settings, ...): D-pad moves, A picks, B closes it.
-Games still get every button; the shortcuts only act while Home is held.
 
-    wagon-pad            run (WagonOS starts it at login)
-    wagon-pad --list     show the controllers it sees
+Settings: ~/.config/wagonos/pad.conf ("key: value"; read again when it changes):
+    desktop: on|off      desktop controller mode (default: on with the Handheld bundle)
+    pointer: right|left  the stick that moves the pointer; the other one scrolls
+    speed: 25..400       pointer speed in percent        scroll: 25..400   scroll speed
+    games: on|off        step aside for games and Steam automatically (default on)
+    desktop_apps: CLASS ...   full-screen windows that still get desktop mode (video players)
+    game_apps: CLASS ...      windows that always count as games
+
+    wagon-pad            run (WagonOS starts it at login and whenever dwm starts)
+    wagon-pad status     is it running, is desktop mode on, and why it's paused
+    wagon-pad on|off|toggle   desktop controller mode
+    wagon-pad --list     the controllers it sees
     wagon-pad --watch    print buttons as you press them (for troubleshooting)
+Log: ~/.cache/wagon/pad.log
 """
 import ctypes
+import fcntl
+import json
 import os
 import selectors
 import subprocess
@@ -35,29 +63,152 @@ try:
     import evdev
     from evdev import ecodes as e
 except ImportError:
-    sys.exit("wagon-pad needs python-evdev (sudo pacman -S python-evdev)")
+    if __name__ == "__main__":
+        sys.exit("wagon-pad needs python-evdev (sudo pacman -S python-evdev)")
+    raise
 
-# ------------------------------------------------------------------ X11 (XTest)
+HOME_DIR = os.environ.get("HOME", "")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME_DIR, ".config"), "wagonos", "pad.conf")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME_DIR, ".cache"), "wagon")
+STATE = os.path.join(CACHE, "pad.state")
+LOGFILE = os.path.join(CACHE, "pad.log")
+
+
+def log(msg):
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        if os.path.exists(LOGFILE) and os.path.getsize(LOGFILE) > 262144:
+            os.replace(LOGFILE, LOGFILE + ".old")
+        with open(LOGFILE, "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ settings
+def handheld_default():
+    """desktop mode is on by default where the Handheld bundle is installed"""
+    return "on" if os.path.exists("/usr/bin/wagon-osk") else "off"
+
+
+DEFAULTS = {"desktop": None, "pointer": "right", "speed": "100", "scroll": "100", "games": "on",
+            "desktop_apps": "", "game_apps": ""}
+
+
+def read_conf(path=None):
+    conf = dict(DEFAULTS)
+    conf["desktop"] = handheld_default()
+    try:
+        with open(path or CONF) as f:
+            for line in f:
+                if ":" in line and not line.lstrip().startswith("#"):
+                    k, v = line.split(":", 1)
+                    if k.strip() in conf:
+                        conf[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return conf
+
+
+def write_conf(key, value, path=None):
+    path = path or CONF
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lines = []
+    try:
+        with open(path) as f:
+            lines = [l for l in f if not l.startswith(key + ":")]
+    except OSError:
+        pass
+    lines.append(f"{key}: {value}\n")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.writelines(lines)
+    os.replace(tmp, path)
+
+
+def pct(v, lo=25, hi=400):
+    try:
+        return max(lo, min(hi, int(str(v).rstrip("%")))) / 100
+    except ValueError:
+        return 1.0
+
+
+def onoff(v, default=True):
+    v = str(v).strip().lower()
+    if v in ("on", "1", "yes", "true"):
+        return True
+    if v in ("off", "0", "no", "false"):
+        return False
+    return default
+
+
+class Settings:
+    def __init__(self, conf):
+        self.desktop = onoff(conf["desktop"], False)
+        self.pointer_right = conf["pointer"].strip().lower() != "left"
+        self.speed = pct(conf["speed"])
+        self.scroll = pct(conf["scroll"])
+        self.games = onoff(conf["games"], True)
+        self.desktop_apps = set(conf["desktop_apps"].lower().replace(",", " ").split())
+        self.game_apps = set(conf["game_apps"].lower().replace(",", " ").split())
+
+
+# ------------------------------------------------------------------ X11 (XTest + window info)
+class XClassHint(ctypes.Structure):
+    _fields_ = [("res_name", ctypes.c_void_p), ("res_class", ctypes.c_void_p)]
+
+
+_ERRH = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+
+
 class X:
     def __init__(self):
         self.x = ctypes.cdll.LoadLibrary("libX11.so.6")
         self.t = ctypes.cdll.LoadLibrary("libXtst.so.6")
-        self.x.XOpenDisplay.restype = ctypes.c_void_p
-        self.x.XOpenDisplay.argtypes = [ctypes.c_char_p]
-        self.x.XStringToKeysym.restype = ctypes.c_ulong
-        self.x.XStringToKeysym.argtypes = [ctypes.c_char_p]
-        self.x.XKeysymToKeycode.restype = ctypes.c_ubyte
-        self.x.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-        self.x.XFlush.argtypes = [ctypes.c_void_p]
+        x = self.x
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x.XStringToKeysym.restype = ctypes.c_ulong
+        x.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x.XFlush.argtypes = [ctypes.c_void_p]
+        x.XDefaultRootWindow.restype = ctypes.c_ulong
+        x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x.XInternAtom.restype = ctypes.c_ulong
+        x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x.XGetWindowProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long,
+                                         ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+                                         ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+                                         ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+                                         ctypes.POINTER(ctypes.c_void_p)]
+        x.XGetClassHint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XClassHint)]
+        x.XFree.argtypes = [ctypes.c_void_p]
+        x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
         self.t.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         self.t.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         self.t.XTestFakeRelativeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
-        self.d = self.x.XOpenDisplay(None)
+        self.d = x.XOpenDisplay(None)
         if not self.d:
             sys.exit("wagon-pad: can't open the X display")
+        # a window can close between two requests: ignore X errors instead of exiting
+        self._errh = _ERRH(lambda d, ev: 0)
+        x.XSetErrorHandler.argtypes = [_ERRH]
+        x.XSetErrorHandler(self._errh)
+        self.root = x.XDefaultRootWindow(self.d)
+        self._atoms = {}
+
+    def atom(self, name):
+        if name not in self._atoms:
+            self._atoms[name] = self.x.XInternAtom(self.d, name.encode(), 0)
+        return self._atoms[name]
 
     def code(self, name):
         return self.x.XKeysymToKeycode(self.d, self.x.XStringToKeysym(name.encode()))
+
+    def key(self, name, down):
+        self.t.XTestFakeKeyEvent(self.d, self.code(name), bool(down), 0)
+        self.x.XFlush(self.d)
 
     def keys(self, *names):
         """press a combination, e.g. keys("Super_L", "Shift_L", "c")"""
@@ -76,6 +227,41 @@ class X:
         self.t.XTestFakeRelativeMotionEvent(self.d, int(dx), int(dy), 0)
         self.x.XFlush(self.d)
 
+    def _prop(self, win, name, kind=0):
+        """32-bit property as a list of ints (kind 0 = any type)"""
+        typ, fmt, n, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        if self.x.XGetWindowProperty(self.d, win, self.atom(name), 0, 64, 0, kind, ctypes.byref(typ),
+                                     ctypes.byref(fmt), ctypes.byref(n), ctypes.byref(after),
+                                     ctypes.byref(data)) != 0 or not data.value:
+            return []
+        try:
+            if fmt.value != 32:
+                return []
+            return list(ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[:n.value])
+        finally:
+            self.x.XFree(data)
+
+    def active_window(self):
+        """(class, name, pid, fullscreen) of the focused window, or None for the desktop"""
+        w = self._prop(self.root, "_NET_ACTIVE_WINDOW")
+        if not w or not w[0]:
+            return None
+        win = w[0]
+        hint = XClassHint()
+        cls = name = ""
+        if self.x.XGetClassHint(self.d, win, ctypes.byref(hint)):
+            if hint.res_name:
+                name = ctypes.string_at(hint.res_name).decode(errors="replace")
+                self.x.XFree(hint.res_name)
+            if hint.res_class:
+                cls = ctypes.string_at(hint.res_class).decode(errors="replace")
+                self.x.XFree(hint.res_class)
+        pid = (self._prop(win, "_NET_WM_PID") or [0])[0]
+        fs = self.atom("_NET_WM_STATE_FULLSCREEN") in self._prop(win, "_NET_WM_STATE")
+        return cls, name, pid, fs
+
+
 # ------------------------------------------------------------------ helpers
 def menu_open():
     """is a dmenu (launcher, Settings, ...) on screen?"""
@@ -92,16 +278,20 @@ def menu_open():
         pass
     return False
 
-def notify(text):
+
+def notify(text, body=""):
     try:
-        subprocess.Popen(["notify-send", "-t", "2000", "Controller", text],
+        subprocess.Popen(["notify-send", "-t", "3000", "-h", "string:x-dunst-stack-tag:wagon-pad",
+                          "Controller", text + ("\n" + body if body else "")],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
 
+
 def is_pad(dev):
     keys = dev.capabilities().get(e.EV_KEY, [])
     return e.BTN_MODE in keys and e.BTN_SOUTH in keys
+
 
 def read(path):
     try:
@@ -110,18 +300,104 @@ def read(path):
     except OSError:
         return ""
 
+
+def run_quiet(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
 # AYANEO's own buttons arrive as keyboard keys: AYA = F23, LC = F21, RC = F22
 AYANEO = "AYANEO" in read("/sys/class/dmi/id/sys_vendor").upper().replace(" ", "")
 AYA, LC, RC = e.KEY_F23, e.KEY_F21, e.KEY_F22
 
+
 def is_aya_keys(dev):
     return AYANEO and AYA in dev.capabilities().get(e.EV_KEY, [])
 
-def run_quiet(cmd):
+
+# ------------------------------------------------------------------ is a game in front?
+STEAM = ("steam", "steamwebhelper", "gamescope", "steam_proton")
+# full-screen windows that are not games: keep desktop mode for them
+DESKTOP_APPS = {"firefox", "firefox-esr", "librewolf", "chromium", "google-chrome", "brave-browser",
+                "mpv", "vlc", "celluloid", "totem", "st", "st-256color", "thunar", "mousepad",
+                "onboard", "dmenu", "feh", "ristretto", "imv", "zathura", "evince", "libreoffice",
+                "obs", "kdenlive", "shotcut", "gimp", "dwm"}
+# processes that may hold the controller open without being a game
+IGNORE_HOLDERS = {"wagon-pad", "steam", "steamwebhelper", "Xorg", "X", "inputplumber", "touchegg",
+                  "systemd", "systemd-logind", "pipewire", "wireplumber"}
+
+
+def game_window(info, settings):
+    """why the focused window counts as a game, or None"""
+    if not info:
+        return None
+    cls, name, pid, fs = info
+    lc, ln = cls.lower(), name.lower()
+    if lc in settings.game_apps or ln in settings.game_apps:
+        return f"{cls or name} is in front"
+    if lc in settings.desktop_apps or ln in settings.desktop_apps:
+        return None
+    if lc.startswith("steam_app_") or ln.startswith("steam_app_"):
+        return "a Steam game is in front"
+    if lc in STEAM or ln in STEAM:
+        return "Steam is in front"
+    if ln.endswith(".exe") or lc.endswith(".exe"):
+        return f"{name or cls} (Windows game) is in front"
+    if fs and lc not in DESKTOP_APPS and ln not in DESKTOP_APPS:
+        return f"{cls or name} is full screen"
+    return None
+
+
+def controller_nodes(paths):
+    """the /dev/input nodes of our controllers: their event nodes and joystick (js) nodes"""
+    nodes = set(paths)
+    for p in paths:
+        ev = os.path.basename(p)
+        try:
+            for n in os.listdir(f"/sys/class/input/{ev}/device"):
+                if n.startswith("js") or n.startswith("event"):
+                    nodes.add("/dev/input/" + n)
+        except OSError:
+            pass
     try:
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        nodes.update("/dev/input/" + n for n in os.listdir("/dev/input") if n.startswith("js"))
     except OSError:
         pass
+    return nodes
+
+
+def holders(nodes, me=None, proc="/proc"):
+    """[(pid, comm)] of our other processes that have one of the controller nodes open"""
+    me = me or os.getpid()
+    uid = os.getuid()
+    out = []
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return out
+    for p in pids:
+        if int(p) == me:
+            continue
+        try:
+            if os.stat(f"{proc}/{p}").st_uid != uid:
+                continue
+            comm = read(f"{proc}/{p}/comm")
+            if comm in IGNORE_HOLDERS:
+                continue
+            fds = os.listdir(f"{proc}/{p}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if os.readlink(f"{proc}/{p}/fd/{fd}") in nodes:
+                    out.append((int(p), comm))
+                    break
+            except OSError:
+                pass
+    return out
+
 
 # ------------------------------------------------------------------ the controller logic
 HOME = e.BTN_MODE
@@ -137,29 +413,155 @@ COMBOS = {   # Home + button -> keys
 DPAD_TAG = {"up": "1", "right": "2", "down": "3", "left": "4"}
 DPAD_KEY = {"up": "Up", "down": "Down", "left": "Left", "right": "Right"}
 DPAD_BTN = {e.BTN_DPAD_UP: "up", e.BTN_DPAD_DOWN: "down", e.BTN_DPAD_LEFT: "left", e.BTN_DPAD_RIGHT: "right"}
+HOLD_TOGGLE = 0.8          # seconds Home alone / Select+Start together are held to switch modes
+
+# desktop mode: button -> what it does while held ("btn", n) / ("key", keysym) / ("run", cmd) / ("tap", keys)
+DESK = {
+    e.BTN_SOUTH: ("btn", 1), e.BTN_TR2: ("btn", 1),
+    e.BTN_EAST: ("btn", 3), e.BTN_TL2: ("btn", 3),
+    e.BTN_NORTH: ("key", "Return"),
+    e.BTN_WEST: ("run", ["wagon-osk"]),
+    e.BTN_TL: ("key", "Prior"), e.BTN_TR: ("key", "Next"),
+}
+TAP = {e.BTN_START: ("Super_L", "p"), e.BTN_SELECT: ("Super_L", "j")}
+
+
+def shaped(v, dead):
+    if abs(v) < dead:
+        return 0.0
+    s = (abs(v) - dead) / (1 - dead)
+    return min(s, 1.0) * (1 if v > 0 else -1)
+
 
 class Pad:
-    def __init__(self, x, menu=menu_open):
+    def __init__(self, x, menu=menu_open, settings=None, clock=time.monotonic, run=run_quiet,
+                 note=notify, save=None):
         self.x = x
         self.menu = menu
+        self.clock = clock
+        self.run = run
+        self.note = note
+        self.save = save or (lambda on: write_conf("desktop", "on" if on else "off"))
+        self.s = settings or Settings(read_conf("/nonexistent"))
         self.home = False
+        self.home_at = 0.0
         self.used = False          # a combo happened while Home was held
-        self.mouse = False
         self.stick = {}            # axis -> value scaled to -1..1
         self.hat = {e.ABS_HAT0X: 0, e.ABS_HAT0Y: 0}
         self.trig = {}             # trigger axis -> pressed?
+        self.paused = ""           # why desktop mode stepped aside ("" = it didn't)
+        self.held = {}             # input -> output being held (released on button up / pause)
+        self.chord = set()         # Select / Start held
+        self.chord_at = 0.0
+        self.chord_both = False    # Select and Start were down together (no tap action then)
+        self.chord_used = False    # ... and already switched the mode
+        self.precise = False
+        self.frac = [0.0, 0.0]     # sub-pixel pointer motion
+        self.wheel = [0.0, 0.0]    # partial scroll clicks (vertical, horizontal)
+        self.full_since = None     # stick pushed to the edge since (acceleration)
 
-    def dpad(self, direction):
+    # ---------------------------------------------------------- state
+    @property
+    def active(self):
+        """desktop mode drives the desktop right now"""
+        return self.s.desktop and not self.paused
+
+    def release_all(self):
+        for out in list(self.held.values()):
+            self._out(out, False)
+        self.held.clear()
+        self.precise = False
+
+    def set_settings(self, s):
+        was = self.active
+        old = self.s.desktop
+        self.s = s
+        if was and not self.active:
+            self.release_all()
+        return old != s.desktop
+
+    def set_paused(self, why):
+        why = why or ""
+        if why == self.paused:
+            return False
+        was = self.active
+        self.paused = why
+        if was and not self.active:
+            self.release_all()
+        return True
+
+    def toggle(self):
+        self.release_all()
+        self.s.desktop = not self.s.desktop
+        try:
+            self.save(self.s.desktop)
+        except OSError:
+            pass
+        self.announce()
+        log(f"desktop mode {'on' if self.s.desktop else 'off'} (from the controller)")
+
+    def announce(self):
+        if self.s.desktop:
+            stick = "right" if self.s.pointer_right else "left"
+            body = (f"{stick.capitalize()} stick: pointer. A/RT click, B/LT right click. "
+                    "Hold Select+Start to turn off.")
+            if self.paused:
+                body = f"Waiting: {self.paused}. " + body
+            self.note("Desktop controller: on", body)
+        else:
+            self.note("Desktop controller: off", "Hold Select+Start (or Home) to turn it on.")
+
+    # ---------------------------------------------------------- outputs
+    def _out(self, out, down):
+        kind, what = out
+        if kind == "btn":
+            self.x.button(what, down)
+        elif kind == "key":
+            self.x.key(what, down)
+        elif kind == "keys" and down:
+            self.x.keys(*what)
+        elif kind == "run" and down:
+            self.run(what)
+        elif kind == "precise":
+            self.precise = down
+
+    def press(self, src, out):
+        if src in self.held:
+            return
+        self.held[src] = out
+        self._out(out, True)
+
+    def lift(self, src):
+        out = self.held.pop(src, None)
+        if out:
+            self._out(out, False)
+
+    # ---------------------------------------------------------- inputs
+    def dpad(self, direction, down=True):
+        src = ("dpad", direction)
+        if not down:
+            self.lift(src)
+            return
         if self.home:
             self.used = True
             self.x.keys("Super_L", DPAD_TAG[direction])
+        elif self.active:
+            self.press(src, ("key", DPAD_KEY[direction]))
         elif self.menu():
             self.x.keys(DPAD_KEY[direction])
 
+    def stick_buttons(self):
+        """(middle-click button, precision button): the pointer stick clicks, the scroll stick is precise"""
+        if self.s.pointer_right:
+            return e.BTN_THUMBR, e.BTN_THUMBL
+        return e.BTN_THUMBL, e.BTN_THUMBR
+
     def key(self, code, value):
+        if value == 2:             # evdev key repeat: X repeats held keys by itself
+            return
         if code in (HOME, AYA):
             if value == 1:
-                self.home, self.used = True, False
+                self.home, self.used, self.home_at = True, False, self.clock()
             elif value == 0:
                 if code == AYA and self.home and not self.used:
                     self.x.keys("Super_L", "p")      # AYA tapped by itself: app launcher
@@ -168,71 +570,153 @@ class Pad:
         if code in (LC, RC):
             if value == 1:
                 if code == LC:
-                    run_quiet(["wagon-osk"])
+                    self.run(["wagon-osk"])
                 else:
                     self.x.keys("Super_L", "s")
             return
         if code in DPAD_BTN:
-            if value == 1:
-                self.dpad(DPAD_BTN[code])
+            self.dpad(DPAD_BTN[code], value == 1)
             return
-        if self.mouse and code in (e.BTN_TR2, e.BTN_TL2):
-            self.x.button(1 if code == e.BTN_TR2 else 3, value)
+        if value == 0:
+            if code in (e.BTN_SELECT, e.BTN_START):
+                self.chord_key(code, False)
+            self.lift(code)
             return
-        if value != 1:
-            return
+        # pressed
         if self.home:
             if code == e.BTN_THUMBR:
                 self.used = True
-                self.mouse = not self.mouse
-                notify("Mouse mode on: right stick moves, RT clicks" if self.mouse else "Mouse mode off")
+                self.toggle()
             elif code == e.BTN_SELECT:
                 self.used = True
-                run_quiet(["wagon-osk"])
+                self.run(["wagon-osk"])
             elif code in COMBOS:
                 self.used = True
                 self.x.keys(*COMBOS[code])
+            return
+        if code in (e.BTN_SELECT, e.BTN_START):
+            self.chord_key(code, True)
+            return
+        if self.active:
+            middle, precise = self.stick_buttons()
+            if code in (e.BTN_SOUTH, e.BTN_EAST) and self.menu():
+                self.press(code, ("key", "Return" if code == e.BTN_SOUTH else "Escape"))
+            elif code == middle:
+                self.press(code, ("btn", 2))
+            elif code == precise:
+                self.press(code, ("precise", True))
+            elif code in DESK:
+                self.press(code, DESK[code])
         elif code in (e.BTN_SOUTH, e.BTN_EAST) and self.menu():
             self.x.keys("Return" if code == e.BTN_SOUTH else "Escape")
+
+    def chord_key(self, code, down):
+        """Select / Start: tapped alone = next window / launcher (desktop mode);
+        held together = desktop mode on/off (see tick)"""
+        if down:
+            self.chord.add(code)
+            if len(self.chord) == 2:
+                self.chord_at, self.chord_both = self.clock(), True
+            return
+        if code not in self.chord:
+            return
+        self.chord.discard(code)
+        if self.chord_both:
+            if not self.chord:
+                self.chord_both = self.chord_used = False
+            return
+        if self.active and code in TAP:
+            self.x.keys(*TAP[code])
 
     def axis(self, code, value, info):
         if code in self.hat:
             old, self.hat[code] = self.hat[code], value
-            if value != 0 and value != old:
-                if code == e.ABS_HAT0X:
+            if value == old:
+                return
+            if code == e.ABS_HAT0X:
+                if old:
+                    self.dpad("right" if old > 0 else "left", False)
+                if value:
                     self.dpad("right" if value > 0 else "left")
-                else:
+            else:
+                if old:
+                    self.dpad("down" if old > 0 else "up", False)
+                if value:
                     self.dpad("down" if value > 0 else "up")
             return
         if info is None:
             return
         span = (info.max - info.min) or 1
         if code in (e.ABS_Z, e.ABS_RZ):          # triggers: 0..max
-            pressed = (value - info.min) / span > 0.5
-            if self.mouse and pressed != self.trig.get(code, False):
-                self.x.button(1 if code == e.ABS_RZ else 3, pressed)
-            self.trig[code] = pressed
+            pressed = (value - info.min) / span > 0.4
+            if pressed != self.trig.get(code, False):
+                self.trig[code] = pressed
+                btn = e.BTN_TR2 if code == e.ABS_RZ else e.BTN_TL2
+                if pressed and self.active and not self.home:
+                    self.press(("trig", code), DESK[btn])
+                elif not pressed:
+                    self.lift(("trig", code))
             return
         self.stick[code] = ((value - info.min) / span) * 2 - 1
 
+    # ---------------------------------------------------------- time
     def tick(self, dt):
-        """mouse mode: move the pointer and scroll, called ~100 times a second"""
-        if not self.mouse:
+        """~100 times a second: hold-to-toggle, pointer and scrolling"""
+        now = self.clock()
+        if self.home and not self.used and now - self.home_at >= HOLD_TOGGLE:
+            self.used = True                      # Home held by itself: desktop mode on/off
+            self.toggle()
+        if len(self.chord) == 2 and not self.chord_used and now - self.chord_at >= HOLD_TOGGLE:
+            self.chord_used = True                # Select+Start held together
+            self.toggle()
+        if not self.active:
+            self.full_since = None
             return
-        def shaped(v, dead=0.15):
-            if abs(v) < dead:
-                return 0.0
-            s = (abs(v) - dead) / (1 - dead)
-            return (s * s) * (1 if v > 0 else -1)
-        rx, ry = shaped(self.stick.get(e.ABS_RX, 0)), shaped(self.stick.get(e.ABS_RY, 0))
-        if rx or ry:
-            self.x.move(rx * 1400 * dt, ry * 1400 * dt)
-        ly = shaped(self.stick.get(e.ABS_Y, 0), 0.4)
-        now = time.monotonic()
-        if ly and now - getattr(self, "_scrolled", 0) > 0.12 / abs(ly):
-            self._scrolled = now
-            b = 5 if ly > 0 else 4
-            self.x.button(b, True); self.x.button(b, False)
+        if self.s.pointer_right:
+            px, py, sx, sy = e.ABS_RX, e.ABS_RY, e.ABS_X, e.ABS_Y
+        else:
+            px, py, sx, sy = e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY
+        slow = 0.3 if self.precise else 1.0
+        # pointer: speed grows with the square of the push; at the edge it keeps speeding up
+        x, y = self.stick.get(px, 0.0), self.stick.get(py, 0.0)
+        m = (x * x + y * y) ** 0.5
+        if m > 0.12:
+            s = min((m - 0.12) / 0.88, 1.0)
+            if s > 0.9:
+                self.full_since = self.full_since if self.full_since is not None else now
+                boost = 1.0 + min((now - self.full_since - 0.3) / 0.8, 1.0) if now - self.full_since > 0.3 else 1.0
+            else:
+                self.full_since, boost = None, 1.0
+            v = 1500.0 * self.s.speed * slow * (0.08 * s + 0.92 * s * s) * boost
+            self.frac[0] += x / m * v * dt
+            self.frac[1] += y / m * v * dt
+            mx, my = int(self.frac[0]), int(self.frac[1])
+            if mx or my:
+                self.frac[0] -= mx
+                self.frac[1] -= my
+                self.x.move(mx, my)
+        else:
+            self.full_since = None
+            self.frac = [0.0, 0.0]
+        # scrolling: wheel clicks, more per second the further the stick is pushed
+        for i, (axis, neg, pos) in enumerate(((sy, 4, 5), (sx, 6, 7))):
+            v = shaped(self.stick.get(axis, 0.0), 0.2)
+            if not v:
+                self.wheel[i] = 0.0
+                continue
+            rate = (2.0 + 22.0 * v * v) * self.s.scroll * (0.4 if self.precise else 1.0)
+            # the first click comes right away, then at the rate
+            if self.wheel[i] == 0.0:
+                self.wheel[i] = 1.0
+            else:
+                self.wheel[i] += rate * dt
+            while self.wheel[i] >= 1.0:
+                self.wheel[i] -= 1.0
+                b = pos if v > 0 else neg
+                self.x.button(b, True)
+                self.x.button(b, False)
+            self.wheel[i] = max(self.wheel[i], 1e-6)
+
 
 # ------------------------------------------------------------------ main loop
 def scan():
@@ -248,26 +732,129 @@ def scan():
             d.close()
     return pads
 
+
+def lock_path():
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    if not os.access(run, os.W_OK):
+        run = CACHE
+        os.makedirs(run, exist_ok=True)
+    disp = "".join(c for c in os.environ.get("DISPLAY", "") if c.isdigit() or c == ".") or "0"
+    return os.path.join(run, f"wagon-pad-{disp}.lock")
+
+
+def is_running():
+    try:
+        fd = os.open(lock_path(), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def write_state(pad, devices):
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        st = {"pid": os.getpid(), "desktop": pad.s.desktop, "active": pad.active,
+              "paused": pad.paused, "pointer": "right" if pad.s.pointer_right else "left",
+              "controllers": devices, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+        with open(STATE + ".tmp", "w") as f:
+            json.dump(st, f)
+        os.replace(STATE + ".tmp", STATE)
+    except OSError:
+        pass
+
+
 def run():
+    lockfd = os.open(lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lockfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(0)                               # one per X display
     x = X()
-    pads = {}       # path -> (device, Pad, absinfo); one shared Pad, so AYA + controller combine
-    pad_state = Pad(x)
+    pads = {}       # path -> (device, absinfo, is a controller); one shared Pad: AYA + controller combine
+    pad = Pad(x)
+    conf_mtime = None
     sel = selectors.DefaultSelector()
-    last_scan = 0.0
+    last_scan = last_guard = last_fds = 0.0
+    fd_reason = ""
+    calm_since = None
+    grabbed = set()
+    log(f"started (pid {os.getpid()}, display {os.environ.get('DISPLAY', '?')}, by {os.environ.get('WAGON_STARTED_BY', 'hand')})")
     last_tick = time.monotonic()
+    last_state = None
     while True:
         now = time.monotonic()
         if now - last_scan > 3:                   # controllers plugged in or connected later
             last_scan = now
             for d in scan():
                 if d.path in pads:
-                    d.close(); continue
+                    d.close()
+                    continue
                 absinfo = dict(d.capabilities(absinfo=True).get(e.EV_ABS, []))
-                pads[d.path] = (d, pad_state, absinfo)
+                pads[d.path] = (d, absinfo, is_pad(d))
                 sel.register(d, selectors.EVENT_READ)
+                log(f"controller: {d.name} ({d.path})" if is_pad(d) else f"AYANEO buttons: {d.name} ({d.path})")
+        if now - last_guard > 0.5:                # settings changed? a game in front?
+            last_guard = now
+            try:
+                mt = os.stat(CONF).st_mtime
+            except OSError:
+                mt = 0
+            if mt != conf_mtime:
+                first = conf_mtime is None
+                conf_mtime = mt
+                if pad.set_settings(Settings(read_conf())) and not first:
+                    pad.announce()                # changed in Settings or with `wagon pad on/off`
+                    log(f"desktop mode {'on' if pad.s.desktop else 'off'} (settings)")
+            why = ""
+            if pad.s.desktop and pad.s.games:
+                try:
+                    why = game_window(x.active_window(), pad.s) or ""
+                except Exception:                 # never die over window properties
+                    why = ""
+                if now - last_fds > 1.0:
+                    last_fds = now
+                    nodes = controller_nodes([p for p, v in pads.items() if v[2]])
+                    h = holders(nodes)
+                    fd_reason = f"{h[0][1]} (pid {h[0][0]}) is using the controller" if h else ""
+                why = why or fd_reason
+            # step aside at once; come back once it has been calm for a second
+            if why:
+                calm_since = None
+                if pad.set_paused(why):
+                    log(f"desktop mode paused: {why}")
+            elif pad.paused:
+                calm_since = calm_since or now
+                if now - calm_since > 1.0:
+                    log(f"desktop mode back (was: {pad.paused})")
+                    pad.set_paused("")
+            # the controller is ours (grabbed) only while desktop mode drives the desktop
+            want = {p for p, v in pads.items() if v[2]} if pad.active else set()
+            for p in list(grabbed - want):
+                try:
+                    pads[p][0].ungrab()
+                except (OSError, KeyError):
+                    pass
+                grabbed.discard(p)
+            for p in want - grabbed:
+                try:
+                    pads[p][0].grab()
+                    grabbed.add(p)
+                except OSError as err:
+                    log(f"can't grab {pads[p][0].name}: {err} (another program has it)")
+                    grabbed.add(p)            # don't retry every half second
+            state = (pad.s.desktop, pad.active, pad.paused, tuple(sorted(v[0].name for v in pads.values() if v[2])))
+            if state != last_state:
+                last_state = state
+                write_state(pad, list(state[3]))
         for key, _ in sel.select(timeout=0.01):
             d = key.fileobj
-            _, pad, absinfo = pads[d.path]
+            _, absinfo, _ = pads[d.path]
             try:
                 for ev in d.read():
                     if ev.type == e.EV_KEY:
@@ -277,14 +864,51 @@ def run():
             except OSError:                       # unplugged
                 sel.unregister(d)
                 pads.pop(d.path, None)
+                grabbed.discard(d.path)
+                log(f"gone: {d.path}")
         now = time.monotonic()
-        pad_state.tick(now - last_tick)
+        pad.tick(now - last_tick)
         last_tick = now
+
+
+def status():
+    conf = read_conf()
+    st = {}
+    try:
+        with open(STATE) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        pass
+    up = is_running()
+    print(f"wagon-pad:        {'running' + (' (pid %s)' % st.get('pid') if st.get('pid') else '') if up else 'NOT running (wagon-helpers starts it; or run: wagon-pad &)'}")
+    print(f"desktop mode:     {conf['desktop']}" + ("" if os.path.exists(CONF) else " (default)"))
+    if up and st:
+        if conf["desktop"] == "on":
+            print(f"right now:        {'driving the desktop' if st.get('active') else 'stepped aside: ' + (st.get('paused') or '?')}")
+        print(f"controllers:      {', '.join(st.get('controllers') or []) or 'none found'}")
+    print(f"pointer stick:    {conf['pointer']} (the other one scrolls)")
+    print(f"pointer speed:    {conf['speed']}%    scroll speed: {conf['scroll']}%")
+    print(f"step aside for games and Steam: {conf['games']}")
+    print("switch: hold Select+Start (or Home) on the controller, or: wagon pad on|off")
+
 
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
-    if arg in ("-h", "--help"):
-        print(__doc__.strip()); return
+    if arg in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    if arg == "--running":
+        sys.exit(0 if is_running() else 1)
+    if arg == "status":
+        status()
+        return
+    if arg in ("on", "off", "toggle"):
+        cur = onoff(read_conf()["desktop"], False)
+        new = (not cur) if arg == "toggle" else arg == "on"
+        write_conf("desktop", "on" if new else "off")
+        print(f"desktop controller mode: {'on' if new else 'off'}"
+              + ("" if is_running() else " (wagon-pad isn't running: it applies when it starts)"))
+        return
     if arg == "--list":
         pads = scan()
         for d in pads:
@@ -311,7 +935,10 @@ def main():
                             print(" ", e.ABS[ev.code], ev.value)
         except KeyboardInterrupt:
             return
+    if arg:
+        sys.exit(f"wagon-pad: unknown option {arg} (wagon-pad --help)")
     run()
+
 
 if __name__ == "__main__":
     main()

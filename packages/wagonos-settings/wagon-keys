@@ -64,11 +64,19 @@ Home+Y                   Terminal
 Home+LB / Home+RB        Previous / next window
 Home+D-pad               Workspace 1 / 2 / 3 / 4 (up / right / down / left)
 Home+Start               This shortcut list
-Home+R3                  Mouse mode: right stick moves, RT clicks, LT right-clicks
+Home+R3                  Desktop controller mode on/off
 Home+Select              On-screen keyboard
 In a menu                D-pad moves, A picks, B closes
-AYANEO: AYA button       Works as Home; tap it alone for the app launcher
+AYANEO: AYA button       Works as Home; tap it alone for the app launcher, hold it for desktop mode
 AYANEO: LC / RC          On-screen keyboard / WagonOS Settings
+DESKTOP CONTROLLER MODE (hold Select+Start, or Home alone: on/off; Super+S -> Controller)
+Right stick              Move the pointer (the left stick scrolls; swap in Settings)
+A or RT / B or LT        Left click (hold to drag) / right click
+R3 / hold L3             Middle click / precise (slow) pointer
+D-pad / X / Y            Arrow keys / Enter / on-screen keyboard
+Start / Select           App launcher / next window
+LB / RB                  Page Up / Page Down
+Games and Steam          Get the controller back by themselves
 TOUCH (touchscreens, Handheld bundle)
 Tap a text box           On-screen keyboard pops up (keyboard icon in the tray too)
 3 fingers left / right   Next / previous workspace

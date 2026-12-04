@@ -3,9 +3,11 @@
 #
 #   wagon-touch map      map every touchscreen and pen to the built-in screen now
 #   wagon-touch watch    keep them mapped: touch devices can show up late (the AYANEO Flip's
-#                        appears ~45 s after login), and start the on-screen keyboard (Onboard)
-#                        and touch scrolling (wagon-tscroll) once a touchscreen is there.
-#                        Started by wagon-autostart.
+#                        appears ~45 s after login), start the on-screen keyboard (Onboard) and
+#                        keep touch scrolling (wagon-tscroll) running once a touchscreen is there.
+#                        Started by dwm (wagon-helpers) and wagon-autostart; one per display.
+#   wagon-touch start    start the watcher now if it isn't running
+#   wagon-touch doctor   why touch scrolling is or isn't working (also: wagon touch doctor)
 #   wagon-touch list     the touch devices found: X id, kind, name
 #   wagon-touch has      exit 0 if there is a touchscreen
 #
@@ -13,8 +15,35 @@
 # name: the AYANEO Flip 1S panel is "FTCS1000:00 2808:1015", no "touch" in it.
 # The screen: the built-in panel (eDP, LVDS, DSI), or the only screen when there is just one.
 # WAGON_TOUCH_OUTPUT=NAME picks another.
+# Logs: ~/.cache/wagon/touch.log (the watcher), ~/.cache/wagon/tscroll.log (touch scrolling).
 set -u
 UDEVADM="${WAGON_UDEVADM:-udevadm}"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/wagon"
+LOG="$CACHE/touch.log"
+TSLOG="$CACHE/tscroll.log"
+TOUCH_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/wagonos/touch.conf"
+uid="$(id -u)"
+
+log() { mkdir -p "$CACHE" 2>/dev/null; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null; }
+trim() { [[ -f "$1" ]] && (( $(stat -c %s "$1" 2>/dev/null || echo 0) > 262144 )) && mv -f "$1" "$1.old"; return 0; }
+
+# the watcher's lock and pid file (per X display); /run/user/UID, else ~/.cache/wagon
+rundir() {
+	local d="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+	[[ -d "$d" && -w "$d" ]] || { d="$CACHE"; mkdir -p "$d" 2>/dev/null; }
+	echo "$d"
+}
+dispname() { local d="${DISPLAY:-}"; d="${d//[^0-9.]/}"; echo "${d:-0}"; }
+lockfile() { echo "$(rundir)/wagon-touch-watch-$(dispname).lock"; }
+pidfile()  { echo "$(rundir)/wagon-touch-watch-$(dispname).pid"; }
+watcher_pid() {   # pid of the running watcher for this display, if any
+	local lock pid; lock="$(lockfile)"
+	[[ -e "$lock" ]] || return 1
+	( flock -n 9 ) 9<"$lock" 2>/dev/null && return 1           # lock is free: nobody watches
+	pid="$(cat "$(pidfile)" 2>/dev/null)"
+	[[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && echo "$pid"
+	return 0
+}
 
 # "id<TAB>kind<TAB>name" for every touchscreen/pen X knows about
 devices() {
@@ -29,9 +58,13 @@ devices() {
 			if grep -qx 'ID_INPUT_TOUCHSCREEN=1' <<< "$props"; then kind=touchscreen
 			elif grep -qx 'ID_INPUT_TABLET=1' <<< "$props"; then kind=pen
 			fi
-		elif (( ! have_udev )) && xinput list --long "$id" 2>/dev/null | grep -q 'Touch mode: direct'; then
-			kind=touchscreen                # no udev info (e.g. a nested X server)
 		fi
+		# no udev answer (a nested X server, a container): X itself says "direct touch"
+		if [[ -z "$kind" ]] && { (( ! have_udev )) || [[ -z "$node" ]] || [[ -z "${props:-}" ]]; } \
+			&& xinput list --long "$id" 2>/dev/null | grep -q 'Touch mode: direct'; then
+			kind=touchscreen
+		fi
+		props=""
 		[[ -n "$kind" ]] && printf '%s\t%s\t%s\n' "$id" "$kind" "$name"
 	done
 }
@@ -45,8 +78,16 @@ output() {
 	[[ "$(grep -c . <<< "$connected")" == 1 ]] && echo "$connected"
 }
 
+MAPPED=0
+matrices() {   # "id: matrix" of every touchscreen/pen that has one (to notice a reset mapping)
+	local id kind name
+	while IFS=$'\t' read -r id kind name; do
+		[[ -n "$id" ]] && printf '%s: %s\n' "$id" "$(xinput list-props "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Coordinate Transformation Matrix ([0-9]*):[[:space:]]*//p')"
+	done <<< "${1:-}"
+}
 map() {
-	local out id kind name n=0
+	local out id kind name
+	MAPPED=0
 	out="$(output)"
 	[[ -n "$out" ]] || return 0
 	while IFS=$'\t' read -r id kind name; do
@@ -54,49 +95,232 @@ map() {
 		# map-to-output sets the Coordinate Transformation Matrix from the screen's position
 		# and rotation. A pen first shows up as a keyboard-like device with no matrix (that
 		# error is fine); its pointer ("... Pen (0)") appears on first use and the watcher maps it.
-		xinput map-to-output "$id" "$out" 2>/dev/null && n=$((n + 1))
+		xinput map-to-output "$id" "$out" 2>/dev/null && MAPPED=$((MAPPED + 1))
 	done < <(devices)
-	[[ -n "${WAGON_TOUCH_VERBOSE:-}" ]] && echo "mapped $n device(s) to $out"
+	[[ -n "${WAGON_TOUCH_VERBOSE:-}" ]] && echo "mapped $MAPPED device(s) to $out"
 	return 0
 }
 
 osk() {   # the on-screen keyboard, when there's a touchscreen and the Handheld bundle has it
 	command -v onboard >/dev/null 2>&1 || return 0
-	pgrep -u "$(id -u)" -x onboard >/dev/null 2>&1 && return 0
+	pgrep -u "$uid" -x onboard >/dev/null 2>&1 && return 0
 	devices | grep -q $'\ttouchscreen\t' || return 0
-	setsid -f onboard >/dev/null 2>&1
+	log "starting Onboard (on-screen keyboard)"
+	setsid -f onboard >/dev/null 2>&1 9>&-        # 9>&-: don't hand the watcher's lock to it
 }
 
-tscroll() {   # touch drag = scroll (wagon-tscroll); it reads the mapped (rotated) root coordinates
-	command -v wagon-tscroll >/dev/null 2>&1 || return 0
-	pgrep -u "$(id -u)" -x wagon-tscroll >/dev/null 2>&1 && return 0
-	wagon-tscroll --check 2>/dev/null || return 0
-	setsid -f wagon-tscroll >/dev/null 2>&1
+# ------------------------------------------------------------ touch scrolling: keep wagon-tscroll running
+SAID=""
+say() { [[ "$SAID" == "$1" ]] || { SAID="$1"; log "$1"; }; }   # log a state once, not every 3 s
+TS_STARTED=0 TS_FAILS=0 TS_NEXT=0 TS_DEAD=0
+tscroll_keep() {
+	local now wait
+	command -v wagon-tscroll >/dev/null 2>&1 || { say "touch scrolling: wagon-tscroll isn't installed"; return 0; }
+	if pgrep -u "$uid" -x wagon-tscroll >/dev/null 2>&1; then
+		say "touch scrolling: running"
+		return 0
+	fi
+	if ! wagon-tscroll --check 2>/dev/null; then
+		say "touch scrolling: waiting for a touchscreen (X has no direct-touch device yet)"
+		return 0
+	fi
+	now="$(date +%s)"
+	if (( TS_STARTED && ! TS_DEAD )); then        # it ran and is gone: restart, slower if it keeps dying
+		TS_DEAD=1
+		if (( now - TS_STARTED < 30 )); then TS_FAILS=$((TS_FAILS + 1)); else TS_FAILS=1; fi
+		log "touch scrolling: wagon-tscroll stopped (see $TSLOG), restart #$TS_FAILS"
+		if (( TS_FAILS > 3 )); then
+			wait=$(( 10 << (TS_FAILS > 9 ? 5 : TS_FAILS - 4) )); (( wait > 300 )) && wait=300
+			TS_NEXT=$((now + wait))
+			log "touch scrolling: it keeps stopping; next try in ${wait} s"
+		fi
+	fi
+	(( now >= TS_NEXT )) || return 0
+	log "touch scrolling: starting wagon-tscroll"
+	SAID=""
+	printf '%s --- started by wagon-touch watch (pid %s)\n' "$(date '+%F %T')" "$$" >> "$TSLOG" 2>/dev/null
+	setsid -f wagon-tscroll >/dev/null 2>> "$TSLOG" 9>&-
+	TS_STARTED="$now" TS_DEAD=0
+	sleep 0.5
 }
 
 watch() {
-	# one watcher per X display
-	local lock="${XDG_RUNTIME_DIR:-/tmp}/wagon-touch-${DISPLAY//[^0-9.]/}.lock"
-	exec 9> "$lock"
-	flock -n 9 || exit 0
-	local last="" now screens="" s
+	if [[ -z "${DISPLAY:-}" ]]; then echo "wagon-touch watch: no X display (DISPLAY isn't set)" >&2; exit 1; fi
+	mkdir -p "$CACHE" 2>/dev/null
+	exec 9> "$(lockfile)" || exit 1
+	flock -n 9 || exit 0                          # one watcher per X display
+	echo "$$" > "$(pidfile)"
+	trim "$LOG"; trim "$TSLOG"
+	log "watch: started (pid $$, display $DISPLAY, from ${WAGON_STARTED_BY:-a terminal or script})"
+	# watchers from before this update (no pid file) would keep their old code: stop them
+	local p
+	for p in $(pgrep -u "$uid" -f '^/bin/bash /usr/s?bin/wagon-touch watch$'); do
+		[[ "$p" != "$$" ]] || continue
+		tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qxF "DISPLAY=$DISPLAY" || continue
+		kill "$p" 2>/dev/null && log "watch: stopped an older watcher (pid $p)"
+	done
+	# X may still be starting: wait up to a minute for it
+	local tries=0
+	until xinput list --id-only >/dev/null 2>&1; do
+		(( ++tries > 60 )) && { log "watch: X on $DISPLAY isn't answering, giving up"; exit 1; }
+		sleep 1
+	done
+	local last="" screens="" s now fails=0 list="" mats=""
 	# X's device list and the screen layout are cheap to read; map again when either changes
-	while now="$(xinput list --id-only 2>/dev/null)" && [[ -n "$now" ]]; do
+	while :; do
+		if ! now="$(xinput list --id-only 2>/dev/null)" || [[ -z "$now" ]]; then
+			(( ++fails >= 5 )) && { log "watch: X is gone, stopping"; exit 0; }
+			sleep 1; continue
+		fi
+		fails=0
 		s="$(xrandr --current 2>/dev/null | grep -E ' connected' | tr -s ' ')"
 		if [[ "$now" != "$last" || "$s" != "$screens" ]]; then
+			list="$(devices)"
 			map
+			if [[ -n "$list" ]]; then
+				log "devices: $(tr '\t\n' ' ;' <<< "$list")-> mapped $MAPPED to $(output || echo '?')"
+			else
+				log "devices: no touchscreen or pen yet (screen: $(output || echo '?'))"
+			fi
 			osk
-			tscroll
 			last="$now" screens="$s"
+			mats="$(matrices "$list")"
+		elif [[ -n "$list" && "$(matrices "$list")" != "$mats" ]]; then
+			# something set the touch matrix back (seen right after login): map again
+			map
+			mats="$(matrices "$list")"
+			log "touch mapping was reset; mapped $MAPPED again"
 		fi
-		sleep "${WAGON_TOUCH_INTERVAL:-3}"
+		tscroll_keep
+		sleep "${WAGON_TOUCH_INTERVAL:-3}" 9>&-
 	done
 }
 
+start() {
+	local pid
+	if pid="$(watcher_pid)" && [[ -n "$pid" ]]; then echo "the touch watcher is already running (pid $pid)"; return 0; fi
+	WAGON_STARTED_BY="${WAGON_STARTED_BY:-wagon-touch start}" setsid -f "$0" watch >/dev/null 2>&1
+	sleep 1
+	if pid="$(watcher_pid)" && [[ -n "$pid" ]]; then echo "started the touch watcher (pid $pid)"; else echo "the touch watcher didn't start: see $LOG"; return 1; fi
+}
+
+# ------------------------------------------------------------ doctor
+doctor() {
+	local ok=1 why=() fix=() b n line pid dwm env list id kind name out mat rot conf scroll
+	b()   { printf '\033[1m%s\033[0m\n' "$*"; }
+	row() { printf '  %-13s %s\n' "$1" "$2"; }
+	bad() { ok=0; why+=("$1"); [[ -n "${2:-}" ]] && fix+=("$2"); }
+
+	b "WagonOS touch doctor ($(date '+%F %T'))"
+	row "packages" "$(pacman -Q wagonos-desktop wagonos-settings wagonos-handheld 2>/dev/null | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+	if [[ -z "${DISPLAY:-}" ]] || ! xinput list --id-only >/dev/null 2>&1; then
+		row "X display" "can't reach X (DISPLAY=${DISPLAY:-unset}): run this in a terminal on the desktop"
+		echo; b "Result: can't check without the desktop."; return 1
+	fi
+
+	# how the desktop was started: wagon-session marks dwm's environment
+	dwm=""
+	for pid in $(pgrep -u "$uid" -x dwm); do   # the dwm on this display
+		tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qxF "DISPLAY=$DISPLAY" && { dwm=$pid; break; }
+	done
+	if [[ -n "$dwm" ]]; then
+		env="$(tr '\0' '\n' < "/proc/$dwm/environ" 2>/dev/null)"
+		if grep -q '^WAGON_SESSION=' <<< "$env"; then row "session" "WagonOS session (dwm pid $dwm)"
+		elif grep -q '^MOZ_USE_XINPUT2=1' <<< "$env"; then row "session" "dwm (pid $dwm), started from a WagonOS ~/.xinitrc before this update"
+		else row "session" "dwm (pid $dwm) started WITHOUT the WagonOS session setup (no /etc/profile.d settings)"
+		fi
+		grep -q '^MOZ_USE_XINPUT2=1' <<< "$env" && row "firefox touch" "on (MOZ_USE_XINPUT2=1)" \
+			|| row "firefox touch" "off in this login (MOZ_USE_XINPUT2 unset): log out and back in after updating"
+	else
+		row "session" "dwm isn't running (another desktop?)"
+	fi
+	line="$(grep ' login: ' "$CACHE/session.log" 2>/dev/null | tail -n 2 | sed 's/ login: /: /' | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+	[[ -n "$line" ]] && row "last login" "$line"
+
+	# the screen
+	out="$(output)"
+	if [[ -n "$out" ]]; then
+		rot="$(xrandr --current 2>/dev/null | awk -v o="$out" '$1 == o { for (i = 3; i <= NF; i++) if ($i ~ /^(left|right|inverted)$/) { print $i; exit } }')"
+		row "screen" "$out $(xrandr --current 2>/dev/null | awk -v o="$out" '$1 == o { for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { sub(/\+.*/, "", $i); print $i; exit } }'), rotation ${rot:-normal}"
+	else
+		row "screen" "no built-in screen found (several screens and no eDP/LVDS/DSI: set WAGON_TOUCH_OUTPUT)"
+	fi
+
+	# touch devices
+	list="$(devices)"
+	if [[ -z "$list" ]]; then
+		row "touchscreen" "none found by udev (ID_INPUT_TOUCHSCREEN) among X's devices"
+		bad "X has no touchscreen device (the AYANEO's panel can take ~45 s after login to show up)" "wait a minute and run this again; if it stays missing, send: xinput list; udevadm info -q property -n /dev/input/eventN"
+	else
+		while IFS=$'\t' read -r id kind name; do
+			mat="$(xinput list-props "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Coordinate Transformation Matrix ([0-9]*):[[:space:]]*//p')"
+			if [[ -z "$mat" ]]; then mat="(no matrix: pen base device, fine)"
+			elif [[ "$mat" == "1.000000, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000, 0.000000, 0.000000, 1.000000" ]]; then
+				if [[ "${rot:-normal}" != normal ]]; then mat="NOT mapped to the turned screen (identity)"; bad "the touchscreen isn't mapped to the rotated screen" "wagon-touch map"; else mat="identity (screen not turned: fine)"; fi
+			else mat="mapped ($mat)"; fi
+			row "$kind" "id $id \"$name\": $mat"
+		done <<< "$list"
+	fi
+	if command -v wagon-tscroll >/dev/null 2>&1; then
+		if wagon-tscroll --check 2>/dev/null; then row "X touch" "XInput 2.2 direct-touch device present"
+		else row "X touch" "no XInput 2.2 direct-touch device"; [[ -n "$list" ]] && bad "X doesn't report the touchscreen as a direct-touch device" ""; fi
+	else
+		row "X touch" "wagon-tscroll missing"; bad "wagon-tscroll isn't installed" "sudo pacman -Syu"
+	fi
+
+	# settings
+	scroll=on
+	if [[ -f "$TOUCH_CONF" ]]; then
+		scroll="$(sed -n 's/^scroll:[[:space:]]*//p' "$TOUCH_CONF" | tail -n1)"; scroll="${scroll:-on}"
+		row "settings" "$TOUCH_CONF: $(grep -v '^#' "$TOUCH_CONF" | tr '\n' ' ')"
+	else
+		row "settings" "defaults (scrolling on; no $TOUCH_CONF yet, Super+S -> Touch screen makes one)"
+	fi
+	[[ "$scroll" == off ]] && bad "touch scrolling is switched off in the settings" "Super+S -> Touch screen -> Touch scrolling: on"
+
+	# the watcher and the scroller
+	if pid="$(watcher_pid)" && [[ -n "$pid" ]]; then row "watcher" "wagon-touch watch running (pid $pid)"
+	elif pgrep -u "$uid" -f '^/bin/bash /usr/s?bin/wagon-touch watch$' >/dev/null; then row "watcher" "an older wagon-touch watch is running (from before the update)"
+	else row "watcher" "NOT running (dwm starts it when it starts or reloads; until then: wagon touch start)"; bad "the touch watcher (wagon-touch watch) isn't running, so nothing starts touch scrolling" "wagon touch start"
+	fi
+	pid="$(pgrep -u "$uid" -xo wagon-tscroll)"
+	if [[ -n "$pid" ]]; then
+		row "scrolling" "wagon-tscroll running (pid $pid)"
+	else
+		row "scrolling" "wagon-tscroll NOT running"
+		if [[ -n "$list" ]] && command -v wagon-tscroll >/dev/null 2>&1; then
+			if wagon-tscroll --probe 2>/dev/null; then row "touch grab" "free: wagon-tscroll could take it"
+			else row "touch grab" "TAKEN by another program: $(wagon-tscroll --probe 2>&1 | tail -n1)"; bad "another program holds the touch grab on the desktop" "close it, then: wagon touch start"; fi
+			[[ "$scroll" != off ]] && bad "wagon-tscroll (touch scrolling) isn't running" "wagon touch start"
+		fi
+	fi
+
+	# Touchégg: reads the touchscreen through libinput for gestures; doesn't block wagon-tscroll
+	if command -v touchegg >/dev/null 2>&1; then
+		row "touchegg" "service $(systemctl is-active touchegg 2>/dev/null || echo off), gestures client $(pgrep -u "$uid" -x touchegg >/dev/null && echo running || echo 'not running') (3/4-finger gestures; one-finger scrolling is wagon-tscroll's)"
+	fi
+
+	echo
+	if (( ok )) && [[ -n "$pid" ]]; then
+		b "Result: touch scrolling is ON. Drag one finger in a terminal or file list to scroll."
+	else
+		b "Result: touch scrolling is NOT working:"
+		for line in "${why[@]}"; do echo "  - $line"; done
+		if (( ${#fix[@]} )); then echo; b "Try:"; printf '%s\n' "${fix[@]}" | awk '!seen[$0]++ { print "  " $0 }'; fi
+	fi
+	for f in "$LOG" "$TSLOG"; do
+		[[ -s "$f" ]] || continue
+		echo; b "Last lines of $f:"; tail -n 8 "$f" | sed 's/^/  /'
+	done
+	(( ok )) && [[ -n "$pid" ]]
+}
+
 case "${1:-map}" in
-	map)   map ;;
-	watch) watch ;;
-	list)  devices ;;
-	has)   devices | grep -q $'\ttouchscreen\t' ;;
-	*)     sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+	map)    map ;;
+	watch)  watch ;;
+	start)  start ;;
+	doctor) doctor ;;
+	list)   devices ;;
+	has)    devices | grep -q $'\ttouchscreen\t' ;;
+	*)      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -17,8 +17,11 @@
  * native/helper list window classes (WM_CLASS, any case) to always hand over / always
  * scroll here, overriding the automatic choice.
  *
- * Usage: wagon-tscroll [-v] [--check] [-c CONFIG]
+ * Usage: wagon-tscroll [-v] [--check] [--probe] [-c CONFIG]
  *   --check  exit 0 if a touchscreen is connected, 1 if not
+ *   --probe  exit 0 if the touch grab is free (nobody else holds it), 3 if not
+ * It always prints a line to stderr when it starts and stops (wagon-touch watch keeps that in
+ * ~/.cache/wagon/tscroll.log); -v adds every touch.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -49,6 +52,7 @@ static struct {
 	char native[1024], helper[1024];
 } cfg;
 
+#define SAY(...) do { fprintf(stderr, "wagon-tscroll: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define LOG(...) do { if (verbose) { fprintf(stderr, "wagon-tscroll: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
 static long
@@ -277,6 +281,8 @@ xerror(Display *d, XErrorEvent *e)
 	return xerror_default(d, e);
 }
 
+static int probing;
+
 static void
 set_grab(int on)
 {
@@ -291,14 +297,11 @@ set_grab(int on)
 		XISetMask(m, XI_TouchUpdate);
 		XISetMask(m, XI_TouchEnd);
 		grab_failed = 0;
-		if (XIGrabTouchBegin(dpy, XIAllMasterDevices, root, False, &mask, 1, &mods) != 0 || grab_failed) {
-			fprintf(stderr, "wagon-tscroll: can't grab touches (is another wagon-tscroll running?)\n");
-			exit(1);
-		}
-		XSync(dpy, False);
-		if (grab_failed) {
-			fprintf(stderr, "wagon-tscroll: can't grab touches (is another wagon-tscroll running?)\n");
-			exit(1);
+		if (XIGrabTouchBegin(dpy, XIAllMasterDevices, root, False, &mask, 1, &mods) != 0 || grab_failed ||
+		    (XSync(dpy, False), grab_failed)) {
+			SAY("can't take the touch grab on the desktop: another program holds it "
+			    "(another wagon-tscroll?)");
+			exit(probing ? 3 : 1);
 		}
 	} else {
 		g_stop(&g);
@@ -306,7 +309,8 @@ set_grab(int on)
 		XSync(dpy, False);
 	}
 	grabbed = on;
-	LOG("touch scrolling %s", on ? "on" : "off");
+	if (!probing)
+		SAY("touch scrolling %s", on ? "on (touch grab taken)" : quit ? "off" : "off (settings: scroll: off)");
 }
 
 static void
@@ -393,7 +397,7 @@ apply_config(void)
 int
 main(int argc, char *argv[])
 {
-	int i, ev, err, major = 2, minor = 2, check = 0, xfd;
+	int i, ev, err, major = 2, minor = 2, check = 0, probe = 0, xfd;
 	struct sigaction sa;
 	const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
 
@@ -402,8 +406,9 @@ main(int argc, char *argv[])
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-v")) verbose = 1;
 		else if (!strcmp(argv[i], "--check")) check = 1;
+		else if (!strcmp(argv[i], "--probe")) probe = 1;
 		else if (!strcmp(argv[i], "-c") && i + 1 < argc) snprintf(confpath, sizeof confpath, "%s", argv[++i]);
-		else { fprintf(stderr, "usage: wagon-tscroll [-v] [--check] [-c CONFIG]\n"); return 2; }
+		else { fprintf(stderr, "usage: wagon-tscroll [-v] [--check] [--probe] [-c CONFIG]\n"); return 2; }
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fprintf(stderr, "wagon-tscroll: can't open display\n");
@@ -422,6 +427,16 @@ main(int argc, char *argv[])
 		return 1;
 	}
 	xerror_default = XSetErrorHandler(xerror);
+	if (probe) {
+		probing = 1;
+		set_grab(1);                    /* exits 3 if someone else has it */
+		set_grab(0);
+		XCloseDisplay(dpy);
+		return 0;
+	}
+	SAY("started (pid %ld, display %s, settings %s)", (long)getpid(), DisplayString(dpy), confpath);
+	if (!has_touchscreen())
+		SAY("no touchscreen yet; waiting");
 
 	memset(&sa, 0, sizeof sa);
 	sa.sa_handler = onsignal;           /* no SA_RESTART: select() wakes up */
@@ -478,5 +493,6 @@ main(int argc, char *argv[])
 	}
 	set_grab(0);
 	XCloseDisplay(dpy);
+	SAY("stopped");
 	return 0;
 }

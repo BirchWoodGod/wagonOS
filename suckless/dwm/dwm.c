@@ -212,6 +212,7 @@ static void pop(Client *c);
 static void propertynotify(XEvent *e);
 static void quit(const Arg *arg);
 static void sighup(int unused);
+static void starthelpers(void);
 static Monitor *recttomon(int x, int y, int w, int h);
 static void removesystrayicon(Client *i);
 static void resize(Client *c, int x, int y, int w, int h, int interact);
@@ -1461,6 +1462,28 @@ sighup(int unused)
 	(void)unused;
 	restart = 1;
 	running = 0;
+}
+
+/* WagonOS: start the input helpers (touch scrolling, controller) if they aren't running:
+ * wagon-helpers. Done at every start and reload, so they run however dwm was started, and a
+ * WagonOS update (which reloads dwm) brings them to a desktop that is already running. */
+void
+starthelpers(void)
+{
+	static const char *cmd[] = { "wagon-helpers", "dwm", NULL };
+	struct sigaction sa;
+
+	if (fork() == 0) {
+		if (dpy)
+			close(ConnectionNumber(dpy));
+		setsid();
+		sigemptyset(&sa.sa_mask);
+		sa.sa_flags = 0;
+		sa.sa_handler = SIG_DFL;
+		sigaction(SIGCHLD, &sa, NULL);
+		execvp(cmd[0], (char **)cmd);
+		_exit(0);                /* no wagon-helpers: nothing to do */
+	}
 }
 
 Monitor *
@@ -2753,6 +2776,7 @@ main(int argc, char *argv[])
 		die("pledge");
 #endif /* __OpenBSD__ */
 	scan();
+	starthelpers();
 	run();
 	cleanup();
 	XCloseDisplay(dpy);

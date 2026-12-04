@@ -38,7 +38,7 @@ Screenshots from a virtual machine (`./iso/test-vm.sh showcase`).
 | Apps | `wagon install/update/remove/search/list` for the repos, AppImages **and** the AUR (you read each PKGBUILD first) |
 | AppImages | Drop one in `~/Applications` and it's in the launcher with its icon; new versions replace old ones, `wagon update` updates them, optional sandbox (`wagon apps`, Super+S -> AppImages) |
 | AI agents | Claude Code, Codex, Gemini CLI, Aider, opencode, Cursor, Goose, Amp, Copilot CLI, ... are found automatically and run in a sandbox when you type their name: they can write only to the project you're in and their own settings, can't read `~/.ssh`, passwords, browser profiles or other agents' logins, no sudo. `wagon ai status` shows the rules; Super+S → AI coding agents changes them |
-| Extras | `wagonfetch` (fastfetch with a live logo), `wagon-pad` (drive the desktop with a controller) |
+| Extras | `wagonfetch` (fastfetch with a live logo), `wagon-pad` (the controller as mouse and keyboard, like the Steam Deck's desktop mode: hold Select+Start) |
 
 ## Installing
 

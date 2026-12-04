@@ -2,6 +2,12 @@
 # wagon-session - the "WagonOS" login session (Ly runs it).
 # Uses your ~/.xinitrc when it starts dwm (so your own changes there still count);
 # otherwise (no ~/.xinitrc, or one from another desktop) starts WagonOS directly.
+# The WagonOS settings from /etc/profile.d (Firefox touch, ...), also when the login manager
+# didn't start a login shell; WAGON_SESSION tells `wagon touch doctor` how dwm was started.
+for f in /etc/profile.d/wagonos*.sh; do [ -r "$f" ] && . "$f"; done
+export WAGON_SESSION=wagonos
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/wagon" 2>/dev/null
+echo "$(date '+%F %T') login: WagonOS session" >> "${XDG_CACHE_HOME:-$HOME/.cache}/wagon/session.log" 2>/dev/null
 wagon-rotate          # sideways screens the right way up before dwm sizes its bar
 xrc="$HOME/.xinitrc"
 if [ -f "$xrc" ] && grep -q '^[^#]*\bdwm\b' "$xrc"; then

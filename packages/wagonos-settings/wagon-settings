@@ -477,6 +477,7 @@ touchscroll_menu() {
 			"Scroll speed: $speed%" \
 			"Kinetic scrolling (keeps going after a flick): $kin" \
 			"Long press = right click: $lp" \
+			"Check touch scrolling (why it works or not)" \
 			| menu -p "Touch screen (pick to change, Esc when done)")" || return 0
 		case "$choice" in
 			"Touch scrolling:"*)  touch_set scroll "$(flip "$on")" ;;
@@ -486,9 +487,83 @@ touchscroll_menu() {
 				[[ "$choice" =~ ^[0-9]+%$ ]] && touch_set speed "${choice%\%}" ;;
 			"Kinetic scrolling"*) touch_set kinetic "$(flip "$kin")" ;;
 			"Long press"*)        touch_set longpress "$(flip "$lp")" ;;
+			"Check touch"*)
+				[[ -n "${WAGON_TEST:-}" ]] && { echo "touch_doctor" >> "$WAGON_TEST"; return 0; }
+				in_term sh -c 'wagon-touch doctor; printf "\nPress Enter to close"; read _'; return 0 ;;
 			*) return 0 ;;
 		esac
 		touch_reload
+	done
+}
+
+# ------------------------------------------------------------ game controller (wagon-pad)
+# Desktop controller mode: the controller works as mouse and keyboard (like the Steam Deck's
+# desktop mode). Settings: ~/.config/wagonos/pad.conf; wagon-pad reads it again when it changes.
+pad_conf="$conf_dir/pad.conf"
+pad_get() { local v; v="$(sed -n "s/^$1:[[:space:]]*//p" "$pad_conf" 2>/dev/null | tail -n1)"; printf '%s' "${v:-$2}"; }
+pad_set() {
+	mkdir -p "$conf_dir"; touch "$pad_conf"
+	local tmp; tmp="$(mktemp "$conf_dir/.pad.XXXXXX")" || return 1
+	grep -v "^$1:" "$pad_conf" > "$tmp"
+	printf '%s: %s\n' "$1" "$2" >> "$tmp"
+	mv -f "$tmp" "$pad_conf"
+}
+pad_ensure_running() {   # wagon-pad picks the change up within a second; start it if needed
+	[[ -n "${WAGON_TEST:-}" ]] && { echo "pad_ensure" >> "$WAGON_TEST"; return 0; }
+	command -v wagon-helpers >/dev/null 2>&1 && launch wagon-helpers wagon-settings
+	return 0
+}
+controller_menu() {
+	local choice on ptr speed scroll games def=off
+	[[ -e /usr/bin/wagon-osk ]] && def=on            # Handheld bundle: on by default
+	flip() { [[ "$1" == on ]] && echo off || echo on; }
+	while :; do
+		on="$(pad_get desktop "$def")" ptr="$(pad_get pointer right)" speed="$(pad_get speed 100)"
+		scroll="$(pad_get scroll 100)" games="$(pad_get games on)"
+		choice="$(printf '%s\n' \
+			"Desktop controller mode: $on   (controller = mouse + keyboard; hold Select+Start to switch)" \
+			"Pointer stick: $ptr   (the other stick scrolls)" \
+			"Pointer speed: $speed%" \
+			"Scroll speed: $scroll%" \
+			"Step aside for games and Steam: $games" \
+			"Show the buttons" \
+			"Status (running? paused for a game?)" \
+			| menu -p "Controller (pick to change, Esc when done)")" || return 0
+		case "$choice" in
+			"Desktop controller mode:"*) pad_set desktop "$(flip "$on")" ;;
+			"Pointer stick:"*) pad_set pointer "$([[ "$ptr" == right ]] && echo left || echo right)" ;;
+			"Pointer speed:"*)
+				choice="$(printf '%s\n' 50% 75% 100% 125% 150% 200% 300% | menu -p "Pointer speed (now: $speed%)")" || continue
+				[[ "$choice" =~ ^[0-9]+%$ ]] && pad_set speed "${choice%\%}" ;;
+			"Scroll speed:"*)
+				choice="$(printf '%s\n' 50% 75% 100% 150% 200% 300% | menu -p "Scroll speed (now: $scroll%)")" || continue
+				[[ "$choice" =~ ^[0-9]+%$ ]] && pad_set scroll "${choice%\%}" ;;
+			"Step aside"*) pad_set games "$(flip "$games")" ;;
+			"Show the buttons")
+				local p="right" o="left"; [[ "$ptr" == left ]] && p=left o=right
+				printf '%s\n' \
+					"${p^} stick        move the pointer (push further = faster)" \
+					"${o^} stick         scroll" \
+					"A  or  RT          left click (hold to drag)" \
+					"B  or  LT          right click" \
+					"Press ${p} stick   middle click" \
+					"Hold ${o} stick    precise (slow) pointer" \
+					"D-pad              arrow keys" \
+					"X                  Enter" \
+					"Y                  on-screen keyboard" \
+					"Start              app launcher" \
+					"Select             next window" \
+					"LB / RB            Page Up / Page Down" \
+					"Select+Start (hold) or hold Home   desktop mode on/off" \
+					"Home + button      shortcuts (Super+/ lists them)" \
+					| menu -p "Desktop controller mode" >/dev/null
+				continue ;;
+			"Status"*)
+				${WAGON_PAD:-wagon-pad} status 2>&1 | menu -p "Controller status" >/dev/null
+				continue ;;
+			*) return 0 ;;
+		esac
+		pad_ensure_running
 	done
 }
 
@@ -549,6 +624,7 @@ items=(
 	"Bluetooth"
 	"Sound"
 	"Displays"
+	"Controller"
 	"Launcher apps"
 	"AppImages"
 	"AI coding agents"
@@ -558,7 +634,8 @@ items=(
 	"Power and battery"
 	"Power"
 )
-has_touchscreen && items=("${items[@]:0:5}" "Touch screen" "${items[@]:5}")
+# Touch screen: with a touchscreen, and on handhelds (to check why touch doesn't work)
+{ has_touchscreen || [[ -e /usr/bin/wagon-osk ]]; } && items=("${items[@]:0:5}" "Touch screen" "${items[@]:5}")
 choice="$(printf '%s\n' "${items[@]}" | menu -p "WagonOS Settings")" || exit 0
 case "$choice" in
 	"Appearance")         appearance_menu ;;
@@ -566,6 +643,7 @@ case "$choice" in
 	"Bluetooth")          launch wagon-bluetooth ;;
 	"Sound")              launch wagon-audio ;;
 	"Displays")           displays_menu ;;
+	"Controller")         controller_menu ;;
 	"Launcher apps")      launcher_menu ;;
 	"AppImages")          appimages_menu ;;
 	"AI coding agents")   ai_menu ;;
