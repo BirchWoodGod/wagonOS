@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Fake xrandr for the wagon display tests: one screen with the AYANEO Flip 1S KB's mode list
+(eDP-1, a 1080x1920 portrait panel; DUMP/ayaneo-report-2026-12-03.txt). State in $FAKE_XRANDR_STATE
+(JSON), every call logged to $FAKE_XRANDR_STATE.log. Never talks to an X server."""
+import json, os, sys
+
+STATE = os.environ["FAKE_XRANDR_STATE"]
+MODES = [("1080x1920", ["120.00", "144.11", "90.00", "60.00"]),
+         ("1920x1080", ["60.01", "59.97", "59.96", "59.93"]),
+         ("1680x1050", ["59.95", "59.88"]), ("1400x1050", ["74.76", "59.98"]),
+         ("1600x900", ["59.99", "59.94", "59.95", "59.82"]), ("1280x1024", ["85.02", "75.02", "60.02"]),
+         ("1400x900", ["59.96", "59.88"]), ("1280x960", ["85.00", "60.00"]),
+         ("1440x810", ["60.00", "59.97"]), ("1368x768", ["59.88", "59.85"]),
+         ("1280x800", ["59.99", "59.97", "59.81", "59.91"]), ("1152x864", ["75.00"]),
+         ("1280x720", ["60.00", "59.99", "59.86", "59.74"])]
+RATES = dict(MODES)
+st = json.load(open(STATE)) if os.path.exists(STATE) else \
+    {"mode": "1080x1920", "rate": "120.00", "rotation": "normal", "scale": None}
+args = sys.argv[1:]
+with open(STATE + ".log", "a") as f:
+    f.write(" ".join(args) + "\n")
+
+
+def size():
+    w, h = (int(v) for v in st["mode"].split("x"))
+    if st["scale"]:
+        return st["scale"]           # scaled: the screen is this big
+    return f"{h}x{w}" if st["rotation"] in ("left", "right") else f"{w}x{h}"
+
+
+if args in (["--current"], ["--prop"], []):
+    print(f"Screen 0: minimum 320 x 200, current {size().replace('x', ' x ')}, maximum 16384 x 16384")
+    print(f"eDP-1 connected primary {size()}+0+0 " + ("" if st["rotation"] == "normal" else st["rotation"] + " ")
+          + "(normal left inverted right x axis y axis) 154mm x 87mm")
+    if args == ["--prop"]:
+        print("\tpanel orientation: Left Side Up ")
+    for name, rates in MODES:
+        cells = []
+        for r in rates:
+            star = "*" if (name, r) == (st["mode"], st["rate"]) else " "
+            plus = "+" if (name, r) == ("1080x1920", "120.00") else " "
+            cells.append(f"{r:>6}{star}{plus}")
+        print(f"   {name:<10} " + "  ".join(cells))
+    print("DP-1 disconnected (normal left inverted right x axis y axis)")
+    sys.exit(0)
+
+if not args or args[0] != "--output" or args[1] != "eDP-1":
+    print(f"fake xrandr: can't do {args}", file=sys.stderr); sys.exit(1)
+i, rate, mode, auto, scale = 2, None, None, False, None
+while i < len(args):
+    a = args[i]
+    if a == "--mode": mode = args[i + 1]; i += 2
+    elif a == "--rate": rate = args[i + 1]; i += 2
+    elif a == "--rotate": st["rotation"] = args[i + 1]; i += 2
+    elif a in ("--scale", "--scale-from"): scale = (a, args[i + 1]); i += 2
+    elif a == "--auto": auto = True; i += 1
+    else:
+        print(f"fake xrandr: unknown {a}", file=sys.stderr); sys.exit(1)
+if auto:
+    mode, rate = "1080x1920", "120.00"
+if mode:
+    if mode not in RATES: sys.exit(1)
+    st["mode"] = mode
+    if rate:
+        rate = min(RATES[mode], key=lambda r: abs(float(r) - float(rate)))
+    st["rate"] = rate or RATES[mode][0]
+elif rate:
+    st["rate"] = min(RATES[st["mode"]], key=lambda r: abs(float(r) - float(rate)))
+if scale:
+    # like the X server: the factors apply to the screen as turned; --scale-from (xrandr 1.5)
+    # divides by the unturned mode size, so on a turned screen it comes out wrong (on purpose here too)
+    w, h = (int(v) for v in st["mode"].split("x"))
+    rw, rh = (h, w) if st["rotation"] in ("left", "right") else (w, h)
+    if scale[0] == "--scale":
+        sx, sy = (float(v) for v in scale[1].split("x"))
+    else:
+        fw, fh = (int(v) for v in scale[1].split("x"))
+        sx, sy = fw / w, fh / h
+    size_ = f"{round(rw * sx)}x{round(rh * sy)}"
+    st["scale"] = None if size_ == f"{rw}x{rh}" else size_
+json.dump(st, open(STATE, "w"))
